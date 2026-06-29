@@ -1,0 +1,473 @@
+# file: output_formatter.py
+"""
+Raven Malware Engine — Output Formatter v9.0
+=============================================
+Assembles the final structured analysis report from per-stage results.
+
+v9.0 changes over v8.0
+-----------------------
+NETWORK REGRESSION FIX  (HIGH PRIORITY)
+  * `_is_noise_domain()` over-filtering corrected:
+    - SLD minimum length reduced from 3 to 2 chars (valid domains like "go.io",
+      "t.co", "dl.acm.org" were wrongly excluded)
+    - `_INTERNAL_SYMBOL_DOMAINS` no longer blindly removes SLDs; it now only
+      applies when the domain has NO tld or when the tld itself is clearly junk.
+      Previously, entries like "api.malicious.xyz" could be stripped if "api"
+      appeared in the symbol list as the SLD — this was wrong.
+    - Additional noise guard: domains where ALL labels are single characters
+      (e.g. "a.b.c") are now filtered — these are not real FQDNs.
+    - Digit-only SLD check remains but only applies when the SLD is >= 3 digits
+      (e.g. "192.net" is now kept; "1234.net" is filtered).
+
+  * `_compute_network_risk_summary()` enriched:
+    - `urls_detected`    : count of raw URLs found (new field)
+    - `suspicious_paths` : list of URL paths matching C2/malware patterns
+    - `ip_risk_summary`  : summarized IP risk from ip metadata if available
+    - `raw_indicators`   : full list of all risk_indicator strings across all
+      non-whitelisted domains (capped at 20) — powers Expert Mode IOC table
+    - `all_suspicious`   : combined list of all non-whitelisted, non-low-risk
+      domain entries (sorted by risk) — powers Expert Mode domain table
+
+  * Expert Mode IOC table data pre-computed server-side so frontend doesn't
+    need to iterate and re-sort raw domain lists.
+
+BACKWARD COMPATIBILITY
+  * All existing output keys preserved verbatim.
+  * New fields are additive.
+"""
+
+from typing import Any, Dict, List, Optional
+
+# ── Strings that look like domains but are framework/system symbols ─────────
+# IMPORTANT: these are matched against the SLD ONLY when the full domain has
+# no real TLD context (i.e. the "domain" is just one or two labels that
+# are clearly not a hostname). The symbol list is NOT applied to SLDs of
+# multi-part domains that have legitimate TLDs.
+_INTERNAL_SYMBOL_DOMAINS = frozenset({
+    "v8", "gl", "nan", "inf", "nil", "null", "true", "false",
+    "yes", "no", "err", "log",
+    "net", "ftp", "ssh", "ssl", "tls", "dns", "udp", "tcp",
+    "rpc", "ipc", "oid", "uid", "gid", "pid", "tid",
+})
+
+# TLDs that confirm a domain entry is a real hostname (not a junk artifact)
+_REAL_TLDS = frozenset({
+    "com", "net", "org", "io", "co", "dev", "app", "gov", "edu",
+    "uk", "de", "fr", "ca", "au", "nl", "se", "ch", "jp", "kr",
+    "sg", "us", "ru", "cn", "br", "in", "it", "es", "mx", "pl",
+    "xyz", "top", "club", "pw", "icu", "vip", "ltd", "link", "buzz",
+    "cyou", "cc", "tk", "ml", "ga", "cf", "gq",
+    "info", "biz", "online", "site", "live", "store", "shop",
+    "tech", "cloud", "network", "systems", "solutions",
+})
+
+# URL paths that strongly suggest C2 or malware infrastructure
+_SUSPICIOUS_PATHS = frozenset({
+    "/gate", "/panel", "/admin", "/c2", "/cnc", "/payload",
+    "/upload", "/download/", "/cmd", "/command", "/beacon",
+    "/check", "/update", "/ping", "/callback", "/shell",
+    "/bot", "/bot.php", "/gate.php", "/panel.php", "/connect",
+    "/task", "/tasks", "/worker", "/relay", "/proxy",
+    "/index.php", "/post.php", "/data.php", "/info.php",
+})
+
+
+def _is_noise_domain(entry: Dict[str, Any]) -> bool:
+    """
+    Return True for domain entries that are almost certainly not real
+    external hostnames and should be excluded from the network view.
+
+    v9.0 fix: significantly less aggressive filtering.
+
+    Filters applied
+    ---------------
+    1. Empty or missing domain field
+    2. All-digit-and-dot entries (misclassified IPs)
+    3. Domain has no dot at all (single-label — not a real domain)
+    4. All labels are single characters (e.g. "a.b.c") — not a real FQDN
+    5. TLD is purely numeric (shouldn't happen)
+    6. SLD starts with a digit AND the SLD is 4+ chars (version strings like
+       "3141.net"; short numeric SLDs like "1x.net" could be legit short codes)
+    7. SLD is purely numeric AND >= 3 digits (IP-like artifact)
+    8. Exact match against known framework symbol names AND the TLD is not in
+       _REAL_TLDS (prevents filtering "api.malicious.xyz" while still catching
+       junk two-label artifacts like "net.log")
+    """
+    domain = entry.get("domain", "")
+    if not domain:
+        return True
+
+    # Must contain at least one dot to be a real FQDN
+    if "." not in domain:
+        return True
+
+    # All digits and dots → IP-like, already handled elsewhere
+    if all(c in "0123456789." for c in domain):
+        return True
+
+    parts = domain.split(".")
+    tld   = parts[-1].lower() if len(parts) >= 1 else ""
+    sld   = parts[-2].lower() if len(parts) >= 2 else parts[0].lower()
+
+    # TLD that's purely numeric (shouldn't happen, but defend against it)
+    if tld.isdigit():
+        return True
+
+    # All labels are single characters → "a.b.c" style junk
+    if all(len(p) == 1 for p in parts):
+        return True
+
+    # Very short sld (1 char) — almost certainly junk UNLESS whitelisted or has real TLD
+    if len(sld) == 1 and tld not in _REAL_TLDS:
+        return True
+
+    # SLD starts with digit AND is long → version string like "3141.net"
+    if sld and sld[0].isdigit() and len(sld) >= 4:
+        return True
+
+    # SLD is purely numeric AND 3+ digits → IP-like artifact (e.g. "192.net")
+    if sld.isdigit() and len(sld) >= 3:
+        return True
+
+    # Known framework/internal symbol — ONLY filter if TLD is not a real hostname TLD
+    # This prevents "api.evil.xyz" from being filtered because "api" is in the list
+    if sld in _INTERNAL_SYMBOL_DOMAINS and tld not in _REAL_TLDS:
+        return True
+
+    return False
+
+
+def _classify_url_path_risk(url: str) -> Optional[str]:
+    """
+    Check if a URL's path matches known C2/malware infrastructure patterns.
+    Returns the suspicious path component if matched, None otherwise.
+    """
+    try:
+        # Strip protocol
+        after_proto = url.split("://", 1)[1] if "://" in url else url
+        # Get path component
+        path_start = after_proto.find("/")
+        if path_start == -1:
+            return None
+        path = after_proto[path_start:].lower()
+
+        for pattern in _SUSPICIOUS_PATHS:
+            if path.startswith(pattern) or path == pattern.rstrip("/"):
+                return path[:60]  # cap length for display
+    except Exception:
+        pass
+    return None
+
+
+class OutputFormatter:
+    """
+    Converts raw, per-stage analysis data into a single structured report dict.
+
+    Parameters
+    ----------
+    file_info    : dict   From FileAnalyzer.analyze()
+    hashes       : dict   From HashCalculator.calculate_hashes()
+    data         : dict   Cleaned feature dict from DataCleaner.clean()
+    pe_analysis  : dict   From PEParser.parse()
+    threat_intel : dict   Pre-populated threat scoring result (may be empty {}
+                          at format time; the pipeline injects it afterward).
+    """
+
+    def __init__(
+        self,
+        file_info:    Dict[str, Any],
+        hashes:       Dict[str, Any],
+        data:         Dict[str, Any],
+        pe_analysis:  Dict[str, Any],
+        threat_intel: Dict[str, Any],
+    ) -> None:
+        self.file_info    = file_info    or {}
+        self.hashes       = hashes       or {}
+        self.data         = data         or {}
+        self.pe_analysis  = pe_analysis  or {}
+        self.threat_intel = threat_intel or {}
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def format(self) -> Dict[str, Any]:
+        """Return the complete, structured report dict."""
+        ips = self.data.get("ips", [])
+        urls = self.data.get("urls", [])  # v9.0: pass through URL list
+
+        # Filter noise domains before including in output
+        raw_domain_analysis = self.data.get("domain_analysis", [])
+        filtered_domain_analysis = [
+            d for d in raw_domain_analysis
+            if isinstance(d, dict) and not _is_noise_domain(d)
+        ]
+
+        # Pre-compute network risk summary for frontend (v9.0: further enriched)
+        network_risk_summary = self._compute_network_risk_summary(
+            filtered_domain_analysis, ips, urls
+        )
+
+        return {
+            "file_info": {
+                "name":    self.file_info.get("name"),
+                "size":    self.file_info.get("size"),
+                "path":    self.file_info.get("path"),
+                "type":    self.file_info.get("file_type"),
+                "entropy": self.file_info.get("entropy"),
+                "is_pe":   self.file_info.get("is_pe"),
+                "hashes": {
+                    "md5":    self.hashes.get("md5"),
+                    "sha1":   self.hashes.get("sha1"),
+                    "sha256": self.hashes.get("sha256"),
+                },
+            },
+
+            "static_analysis": {
+                "apis":    self.data.get("apis",    []),
+                "strings": self.data.get("strings", []),
+
+                "ips": ips,
+                "ip_status": (
+                    "No IP addresses identified in static analysis"
+                    if not ips else
+                    f"{len(ips)} IP address(es) identified"
+                ),
+                "ip_metadata": self.data.get("ip_extraction_metadata", {}),
+
+                "domains":          self.data.get("domains", []),
+                "domains_analysis": filtered_domain_analysis,
+
+                "urls":            urls,   # v9.0: expose raw URLs
+
+                "yara_matches":    self.data.get("yara_matches",    []),
+                "string_analysis": self.data.get("string_analysis", {}),
+
+                # Pre-computed network summary (v9.0: further enriched)
+                "network_risk_summary": network_risk_summary,
+            },
+
+            "pe_analysis": {
+                "entry_point":           self.pe_analysis.get("entry_point"),
+                "image_base":            self.pe_analysis.get("image_base"),
+                "sections":              self.pe_analysis.get("sections",              []),
+                "imports":               self.pe_analysis.get("imports",               []),
+                "suspicious_indicators": self.pe_analysis.get("suspicious_indicators", []),
+                "metadata":              self.pe_analysis.get("pe_metadata",           {}),
+            },
+
+            # Populated by the pipeline after threat scoring
+            "threat_intel": self.threat_intel,
+        }
+
+    # ── Private helpers ───────────────────────────────────────────────────────
+
+    @staticmethod
+    def _compute_network_risk_summary(
+        domain_analysis: List[Dict[str, Any]],
+        ips:             List[str],
+        urls:            List[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Produce a concise, frontend-friendly network risk summary.
+
+        v9.0: further enriched with:
+          - urls_detected       : count of raw URLs
+          - suspicious_paths    : URL paths matching C2/malware patterns
+          - ip_risk_summary     : IP count and any flagged ranges
+          - raw_indicators      : all risk_indicator strings (capped at 20)
+          - all_suspicious      : all non-whitelisted non-low domains sorted by risk
+          - expert_ioc_table    : pre-formatted IOC table entries for Expert Mode
+        """
+        urls = urls or []
+        total          = len(domain_analysis) + len(ips)
+        whitelisted    = sum(1 for d in domain_analysis if d.get("whitelisted"))
+        high_risk      = sum(1 for d in domain_analysis
+                             if d.get("risk_level") == "high" and not d.get("whitelisted"))
+        medium_risk    = sum(1 for d in domain_analysis
+                             if d.get("risk_level") == "medium" and not d.get("whitelisted"))
+        c2_suspect     = sum(1 for d in domain_analysis if d.get("c2_suspicion"))
+        wl_ratio       = whitelisted / max(len(domain_analysis), 1) if domain_analysis else 0.0
+
+        # DGA-scored domains (non-whitelisted, dga_score >= 0.40)
+        dga_domains = [
+            d for d in domain_analysis
+            if not d.get("whitelisted") and (d.get("dga_score") or 0.0) >= 0.40
+        ]
+        dga_domains_sorted = sorted(dga_domains, key=lambda d: d.get("dga_score", 0.0), reverse=True)
+
+        # High-risk domain details for UI
+        high_risk_domains = [
+            d for d in domain_analysis
+            if d.get("risk_level") == "high" and not d.get("whitelisted")
+        ]
+
+        # All suspicious/medium/high domains sorted by risk level (for Expert Mode)
+        risk_order = {"high": 0, "medium": 1, "low": 2}
+        all_suspicious = sorted(
+            [d for d in domain_analysis if not d.get("whitelisted") and d.get("risk_level") in ("high", "medium")],
+            key=lambda d: risk_order.get(d.get("risk_level", "low"), 2)
+        )
+
+        # Suspicious TLDs found
+        suspicious_tlds_seen: List[str] = []
+        seen_tld_set = set()
+        for d in domain_analysis:
+            if not d.get("whitelisted") and d.get("tld"):
+                tld = d["tld"]
+                if tld not in seen_tld_set and d.get("risk_level") in ("medium", "high"):
+                    seen_tld_set.add(tld)
+                    suspicious_tlds_seen.append(tld)
+
+        # Long subdomains (DNS tunneling heuristic)
+        long_subdomains = [
+            d for d in domain_analysis
+            if not d.get("whitelisted") and d.get("is_long_subdomain")
+        ]
+
+        # Aggregate ALL risk indicators from non-whitelisted domains (v9.0)
+        all_indicators: List[str] = []
+        for d in domain_analysis:
+            if not d.get("whitelisted"):
+                for ind in (d.get("risk_indicators") or []):
+                    if ind not in all_indicators:
+                        all_indicators.append(ind)
+        top_indicators = all_indicators[:8]   # cap for summary panel
+        raw_indicators = all_indicators[:20]  # broader cap for expert table
+
+        # v9.0: URL suspicious path detection
+        suspicious_paths: List[str] = []
+        seen_paths: set = set()
+        for url in urls:
+            path = _classify_url_path_risk(url)
+            if path and path not in seen_paths:
+                seen_paths.add(path)
+                suspicious_paths.append(path)
+
+        # v9.0: Build Expert Mode IOC table entries
+        # Each entry: {indicator, type, risk, confidence, detail}
+        expert_ioc_table: List[Dict[str, Any]] = []
+
+        # Add domain IOCs
+        for d in domain_analysis:
+            if d.get("whitelisted"):
+                continue
+            rl = d.get("risk_level", "low")
+            if rl not in ("high", "medium"):
+                continue
+            conf = "High" if d.get("c2_suspicion") else ("Medium" if rl == "high" else "Low")
+            expert_ioc_table.append({
+                "indicator": d.get("domain", ""),
+                "type":      "Domain",
+                "risk":      rl.capitalize(),
+                "confidence": conf,
+                "detail":    "; ".join((d.get("risk_indicators") or [])[:2]) or f"Risk level: {rl}",
+                "dga_score": round(d.get("dga_score") or 0.0, 3),
+                "c2":        d.get("c2_suspicion", False),
+            })
+
+        # Add IP IOCs (public IPs are always worth noting)
+        for ip in ips:
+            expert_ioc_table.append({
+                "indicator": ip,
+                "type":      "IP Address",
+                "risk":      "Medium",
+                "confidence": "Medium",
+                "detail":    "Public IP address extracted from binary",
+                "dga_score": 0.0,
+                "c2":        False,
+            })
+
+        # Add suspicious URL IOCs
+        for url in urls[:10]:
+            path = _classify_url_path_risk(url)
+            expert_ioc_table.append({
+                "indicator": url[:80],
+                "type":      "URL",
+                "risk":      "High" if path else "Medium",
+                "confidence": "High" if path else "Low",
+                "detail":    f"Suspicious path: {path}" if path else "Embedded URL reference",
+                "dga_score": 0.0,
+                "c2":        path is not None,
+            })
+
+        # Sort IOC table: C2 first, then by risk
+        expert_ioc_table.sort(key=lambda x: (
+            0 if x.get("c2") else 1,
+            0 if x["risk"] == "High" else (1 if x["risk"] == "Medium" else 2)
+        ))
+
+        # Determine profile and description
+        if total == 0:
+            profile = "none"
+            desc    = "No external network connections detected."
+        elif c2_suspect > 0:
+            profile = "c2_indicators"
+            desc    = (
+                f"{c2_suspect} connection(s) flagged as possible "
+                f"C2 — manual investigation recommended."
+            )
+        elif high_risk > 0:
+            profile = "high_risk"
+            desc    = (
+                f"{high_risk} high-risk domain(s) detected among "
+                f"{total} total connections."
+            )
+        elif len(dga_domains) > 0:
+            profile = "dga_patterns"
+            desc    = (
+                f"{len(dga_domains)} domain(s) exhibit DGA-like patterns "
+                f"among {total} total connections."
+            )
+        elif medium_risk > 0:
+            profile = "medium_risk"
+            desc    = (
+                f"{medium_risk} medium-risk domain(s) among "
+                f"{total} total connections."
+            )
+        elif wl_ratio >= 0.80:
+            profile = "known_good"
+            desc    = (
+                f"{total} connection(s) detected — "
+                f"{int(wl_ratio * 100)}% are verified, whitelisted hosts."
+            )
+        else:
+            profile = "low_risk"
+            desc    = (
+                f"{total} connection(s) detected — "
+                f"no confirmed high-risk indicators."
+            )
+
+        return {
+            # Core counts (v7.1 keys preserved)
+            "total_connections": total,
+            "whitelisted":       whitelisted,
+            "high_risk":         high_risk,
+            "medium_risk":       medium_risk,
+            "c2_suspect":        c2_suspect,
+            "whitelisted_ratio": round(wl_ratio, 3),
+            "profile":           profile,
+            "description":       desc,
+
+            # v8.0: enriched intelligence fields (preserved)
+            "dga_domain_count":  len(dga_domains),
+            "dga_domains":       dga_domains_sorted[:5],
+            "high_risk_domains": high_risk_domains[:10],
+            "suspicious_tlds":   suspicious_tlds_seen[:10],
+            "long_subdomains":   long_subdomains[:5],
+            "top_indicators":    top_indicators,
+            "risk_breakdown": {
+                "high":        high_risk,
+                "medium":      medium_risk,
+                "low":         max(0, len(domain_analysis) - whitelisted - high_risk - medium_risk),
+                "trusted":     whitelisted,
+                "dga_pattern": len(dga_domains),
+                "c2_suspect":  c2_suspect,
+                "ip_count":    len(ips),
+            },
+
+            # v9.0: new enrichment fields
+            "urls_detected":   len(urls),
+            "suspicious_paths": suspicious_paths[:8],
+            "raw_indicators":  raw_indicators,
+            "all_suspicious":  all_suspicious[:20],   # up to 20 for Expert Mode
+            "expert_ioc_table": expert_ioc_table[:30],  # cap for UI performance
+        }

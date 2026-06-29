@@ -1,0 +1,24 @@
+/* RAVEN — Global Reset  (design tokens live in index.html) */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 16px; line-height: 1.5; -webkit-text-size-adjust: 100%; }
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: #070b14; color: #e2e8f0;
+  min-height: 100vh; overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+#root { min-height: 100vh; display: flex; flex-direction: column; }
+button, input, select, textarea { font-family: inherit; }
+button { cursor: pointer; border: none; background: none; }
+::selection { background: rgba(99,102,241,0.35); color: #e2e8f0; }
+:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; border-radius: 4px; }
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: #0d1220; }
+::-webkit-scrollbar-thumb { background: #243045; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #334155; }
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+table { border-collapse: collapse; border-spacing: 0; }
+img, video, svg { display: block; max-width: 100%; }
+code, pre, kbd { font-family: 'JetBrains Mono','Fira Code',ui-monospace,monospace; font-size: 0.875em; }

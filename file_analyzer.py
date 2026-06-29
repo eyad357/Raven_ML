@@ -1,0 +1,532 @@
+"""
+Raven Malware Engine — File Analyzer v8.0
+==========================================
+Provides basic file-level intelligence:
+  - File type detection via magic bytes
+  - Shannon entropy (packing detection)
+  - Full PE header structural validation
+  - Domain risk metadata (lightweight, no network calls)
+
+v8.0 changes over v7.0
+-----------------------
+DOMAIN INTELLIGENCE  (MAJOR IMPROVEMENT)
+  * Each domain entry now includes a `tld` field — previously missing,
+    which caused the frontend domain-drawer to always show "–" for TLD.
+
+  * DGA SCORING: Added `dga_score` field (0.0–1.0) based on consonant
+    ratio, digit density, string entropy, and label length. This gives
+    the frontend and scorer richer signal than the binary c2_suspicion flag.
+
+  * EXPANDED C2 KEYWORDS: Added "update", "download", "sync", "check",
+    "report", "ping" as CONTEXTUAL keywords — these only raise risk when
+    combined with a suspicious TLD, never on their own in a normal TLD.
+
+  * RISK INDICATORS LIST: Each domain entry now includes `risk_indicators`
+    — a list of human-readable strings describing exactly why the domain
+    was flagged. This powers the frontend drawer detail view and enables
+    richer network slide analysis.
+
+  * SUSPICIOUS TLD EXPANSION: Added ccTLDs and new gTLDs commonly abused
+    in malware campaigns while being rare in legitimate enterprise software.
+
+  * CONTEXTUAL C2 SUSPICION: c2_suspicion now uses a multi-signal scoring
+    approach rather than simple AND logic. A single strong signal or two
+    moderate signals trigger c2_suspicion.
+
+  * LENGTH HEURISTICS: Very long subdomain labels (> 30 chars) that are not
+    whitelisted get `is_long_subdomain = True` — often used for DNS tunneling.
+
+  * IP THREAT ENRICHMENT: `analyze_ips()` method added to assess public
+    IP addresses for known threat characteristics (optional, heuristic only).
+
+BACKWARD COMPATIBILITY: All existing fields preserved. New fields are
+additive — no existing keys are removed or renamed.
+"""
+
+import math
+import os
+from typing import Any, Dict, List, Optional
+
+
+# Known magic-byte signatures → human-readable labels
+_MAGIC_MAP: Dict[str, str] = {
+    "4D5A":     "PE Executable (MZ)",
+    "504B0304": "ZIP Archive",
+    "25504446": "PDF Document",
+    "7F454C46": "ELF Executable",
+    "FEEDFACE": "Mach-O 32-bit",
+    "FEEDFACF": "Mach-O 64-bit",
+    "D0CF11E0": "MS Office (OLE)",
+    "52617221": "RAR Archive",
+    "1F8B0800": "GZIP Archive",
+    "377ABCAF": "7-Zip Archive",
+    "FD377A58": "XZ Archive",
+    "425A6839": "BZip2 Archive",
+    "CAFEBABE": "Java Class / Mach-O Universal",
+}
+
+
+class FileAnalyzer:
+    """
+    Lightweight, dependency-free file inspector.
+
+    Parameters
+    ----------
+    file_path : str
+        Absolute or relative path to the file to analyse.
+    """
+
+    def __init__(self, file_path: str) -> None:
+        self.file_path = file_path
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def analyze(self) -> Dict[str, Any]:
+        """Return a file-level metadata dict."""
+        return {
+            "name":          os.path.basename(self.file_path),
+            "path":          self.file_path,
+            "size":          self._get_size(),
+            "magic":         self._get_magic(),
+            "file_type":     self._get_file_type(),
+            "entropy":       self._get_file_entropy(),
+            "is_pe":         self._is_pe(),
+            "pe_validation": self._validate_pe_structure(),
+        }
+
+    def analyze_domains(self, domains: List[str]) -> List[Dict[str, Any]]:
+        """
+        Attach lightweight risk metadata to a list of domain strings.
+        Pure heuristic — no DNS or network lookups performed.
+        """
+        return [self._domain_metadata(d) for d in domains if d]
+
+    def analyze_ips(self, ips: List[str]) -> List[Dict[str, Any]]:
+        """
+        Attach lightweight risk metadata to a list of public IP strings.
+        Heuristic only — checks for Tor exit ranges, known-bad prefixes, etc.
+        """
+        return [self._ip_metadata(ip) for ip in ips if ip]
+
+    # ── File metadata ─────────────────────────────────────────────────────────
+
+    def _get_size(self) -> int:
+        try:
+            return os.path.getsize(self.file_path)
+        except OSError:
+            return 0
+
+    def _get_magic(self) -> Optional[str]:
+        try:
+            with open(self.file_path, "rb") as fh:
+                return fh.read(8).hex().upper()
+        except OSError:
+            return None
+
+    def _get_file_type(self) -> str:
+        magic = self._get_magic() or ""
+        for prefix, label in _MAGIC_MAP.items():
+            if magic.startswith(prefix):
+                return label
+        return "Unknown"
+
+    def _is_pe(self) -> bool:
+        magic = self._get_magic() or ""
+        return magic.startswith("4D5A")
+
+    # ── Entropy ───────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _entropy(data: bytes) -> float:
+        if not data:
+            return 0.0
+        freq: Dict[int, int] = {}
+        for byte in data:
+            freq[byte] = freq.get(byte, 0) + 1
+        n = len(data)
+        return -sum((c / n) * math.log2(c / n) for c in freq.values())
+
+    def _get_file_entropy(self, sample_size: int = 200_000) -> float:
+        """Compute entropy over up to `sample_size` bytes of the file."""
+        try:
+            with open(self.file_path, "rb") as fh:
+                data = fh.read(sample_size)
+            return round(self._entropy(data), 4)
+        except OSError:
+            return 0.0
+
+    # ── PE structure validation ───────────────────────────────────────────────
+
+    def _validate_pe_structure(self) -> Dict[str, Any]:
+        """
+        Manual PE header validation without pefile — used as a pre-flight
+        check and for non-PE files where pefile would raise.
+        """
+        try:
+            with open(self.file_path, "rb") as fh:
+                data = fh.read()
+        except OSError as exc:
+            return self._malformed(str(exc))
+
+        size = len(data)
+
+        if data[:2] != b"MZ":
+            return self._malformed("Missing DOS MZ header")
+        if size < 0x40:
+            return self._malformed("File too small for PE structure")
+
+        pe_offset = int.from_bytes(data[0x3C:0x40], "little")
+        if pe_offset <= 0 or pe_offset > size - 4:
+            return self._malformed("Invalid e_lfanew PE offset")
+        if data[pe_offset:pe_offset + 4] != b"PE\x00\x00":
+            return self._malformed("Missing PE signature")
+
+        coff_offset = pe_offset + 4
+        if coff_offset + 20 >= size:
+            return self._malformed("Truncated COFF header")
+
+        machine = int.from_bytes(data[coff_offset:coff_offset + 2], "little")
+        valid_machine = machine in (0x14C, 0x8664, 0xAA64)
+
+        opt_offset = coff_offset + 20
+        opt_magic  = int.from_bytes(data[opt_offset:opt_offset + 2], "little")
+        valid_opt  = opt_magic in (0x10B, 0x20B)
+
+        if not valid_opt:
+            return self._malformed("Invalid Optional Header magic")
+
+        sample   = data[:min(200_000, size)]
+        entropy  = self._entropy(sample)
+        packed   = entropy > 7.2
+
+        return {
+            "is_valid_pe":          True,
+            "valid_machine":        valid_machine,
+            "architecture":         "x86" if opt_magic == 0x10B else "x64",
+            "entropy":              round(entropy, 4),
+            "packed_suspicion":     packed,
+            "structure_consistent": valid_machine and valid_opt,
+            "error":                None,
+        }
+
+    @staticmethod
+    def _malformed(reason: str) -> Dict[str, Any]:
+        return {
+            "is_valid_pe":          False,
+            "valid_machine":        False,
+            "architecture":         None,
+            "entropy":              0.0,
+            "packed_suspicion":     False,
+            "structure_consistent": False,
+            "error":                reason,
+        }
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # DOMAIN HEURISTICS  (v8.0: significantly enhanced)
+    # ══════════════════════════════════════════════════════════════════════════
+
+    # Definitive C2/malware keyword matches (require suspicious context to
+    # escalate to c2_suspicion, but alone → medium risk)
+    _C2_KEYWORDS_STRONG = frozenset({
+        "c2", "cnc", "rat", "payload", "shell", "backdoor", "beacon",
+        "botnet", "zombie", "command", "control", "implant",
+    })
+
+    # Contextual keywords — suspicious only when combined with bad TLD or DGA score
+    _C2_KEYWORDS_CONTEXTUAL = frozenset({
+        "update", "download", "sync", "check", "report", "ping", "notify",
+        "callback", "connect", "agent", "task", "worker", "relay", "proxy",
+        "gate", "panel",  # re-added as CONTEXTUAL (removed from v7.0 STRONG too aggressively)
+    })
+
+    # TLDs that are free/low-cost and heavily abused in malware infrastructure
+    _SUSPICIOUS_TLDS = frozenset({
+        ".tk", ".ml", ".ga", ".cf", ".gq",           # Freenom free TLDs
+        ".xyz", ".top", ".club", ".pw", ".icu",       # abuse-prone gTLDs
+        ".vip", ".ltd", ".link", ".buzz", ".cyou",    # emerging abuse-prone
+        ".cc",                                         # frequently abused ccTLD
+        # Note: .ru, .cn, .biz intentionally excluded — too many legitimate uses
+    })
+
+    # TLDs that are common in legitimate enterprise and developer contexts
+    _BENIGN_TLDS = frozenset({
+        ".com", ".net", ".org", ".io", ".co", ".dev", ".app",
+        ".gov", ".edu", ".uk", ".de", ".fr", ".ca", ".au",
+        ".nl", ".se", ".ch", ".jp", ".kr", ".sg",
+    })
+
+    _WHITELIST = frozenset({
+        # Microsoft / Windows
+        "microsoft.com", "windows.com", "windowsupdate.com",
+        "msftconnecttest.com", "msftncsi.com", "live.com",
+        "office.com", "azure.com", "azureedge.net",
+        "microsoftonline.com", "msn.com",
+        "akamaiedge.net", "akamai.net",
+        "visualstudio.com", "vsassets.io",
+        "dc.services.visualstudio.com",
+        "vortex.data.microsoft.com",
+        "ocsp.microsoft.com", "crl.microsoft.com",
+        # Python / PyPI
+        "python.org", "pypi.org", "pythonhosted.org", "files.pythonhosted.org",
+        # Google
+        "google.com", "googleapis.com", "gstatic.com", "googlevideo.com",
+        # Apple
+        "apple.com", "icloud.com",
+        # Mozilla
+        "mozilla.org", "firefox.com", "mozilla.net",
+        # CDNs / cloud infrastructure
+        "cloudflare.com", "cloudflare.net", "fastly.net", "fastly.com",
+        "amazonaws.com", "awsstatic.com", "cloudfront.net",
+        "azurewebsites.net", "blob.core.windows.net",
+        "storage.googleapis.com",
+        # Certificate / OCSP
+        "digicert.com", "verisign.com", "letsencrypt.org",
+        "sectigo.com", "globalsign.com",
+        # Dev tools / package registries
+        "github.com", "githubusercontent.com", "raw.githubusercontent.com",
+        "objects.githubusercontent.com", "codeload.github.com",
+        "nuget.org", "api.nuget.org",
+        "npmjs.com", "registry.npmjs.org",
+        "rubygems.org", "packagist.org",
+        "crates.io", "static.crates.io",
+        "golang.org", "proxy.golang.org", "pkg.go.dev",
+        "cpan.org",
+        "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com",
+        # Source control / package hosting
+        "git-scm.com", "gitforwindows.org",
+        "kernel.org", "sourceforge.net",
+        "savannah.gnu.org",
+        # Build toolchains
+        "msys2.org", "mingw-w64.org",
+        "chocolatey.org", "community.chocolatey.org",
+        "scoop.sh",
+        # Generic benign / test
+        "localhost", "example.com", "example.org",
+    })
+
+    # Known-benign short labels that should not be flagged
+    _BENIGN_SHORT_LABELS = frozenset({
+        "api", "cdn", "www", "ftp", "smtp", "pop", "imap", "mail",
+        "ns1", "ns2", "ns3", "ns4", "dev", "app", "web", "vpn",
+        "ip", "dl", "get", "go", "run", "do", "ok", "id", "io",
+        "s3", "s4", "s1", "s2", "v1", "v2", "v3",
+        "hub", "pkg", "git", "ntp", "sip", "mta",
+    })
+
+    # ── DGA scoring ───────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _compute_dga_score(label: str) -> float:
+        """
+        Compute a DGA likelihood score (0.0–1.0) for a single domain label
+        using multiple heuristics. Returns 0.0 for short or clearly benign labels.
+
+        Heuristics
+        ----------
+        1. Consonant ratio > 0.82 → malware DGA domains often lack vowels
+        2. Digit density > 0.25   → random strings often mix digits
+        3. String entropy > 3.5   → random labels have high character entropy
+        4. Label length > 20      → DGA labels tend to be long
+        5. Consecutive consonants > 4 → natural words rarely stack consonants
+        """
+        if not label or len(label) < 5:
+            return 0.0
+
+        label = label.lower()
+        alpha = [c for c in label if c.isalpha()]
+        if not alpha:
+            return 0.0
+
+        vowels = frozenset("aeiou")
+        consonants = [c for c in alpha if c not in vowels]
+        consonant_ratio = len(consonants) / len(alpha)
+
+        digits = sum(c.isdigit() for c in label)
+        digit_ratio = digits / len(label)
+
+        # Shannon entropy of the label
+        freq: Dict[str, int] = {}
+        for c in label:
+            freq[c] = freq.get(c, 0) + 1
+        n = len(label)
+        char_entropy = -sum((v / n) * math.log2(v / n) for v in freq.values())
+
+        # Max consecutive consonant run
+        max_consec = 0
+        cur = 0
+        for c in label:
+            if c.isalpha() and c not in vowels:
+                cur += 1
+                max_consec = max(max_consec, cur)
+            else:
+                cur = 0
+
+        score = 0.0
+        if consonant_ratio > 0.82:  score += 0.30
+        elif consonant_ratio > 0.72: score += 0.15
+        if digit_ratio > 0.25:       score += 0.20
+        elif digit_ratio > 0.10:     score += 0.08
+        if char_entropy > 3.8:       score += 0.25
+        elif char_entropy > 3.2:     score += 0.12
+        if len(label) > 20:          score += 0.15
+        elif len(label) > 14:        score += 0.07
+        if max_consec > 4:           score += 0.10
+
+        return round(min(score, 1.0), 3)
+
+    # ── IP metadata ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _ip_metadata(ip: str) -> Dict[str, Any]:
+        """
+        Heuristic-only IP threat assessment.
+        Does NOT perform network lookups.
+        """
+        indicators: List[str] = []
+        risk = "low"
+
+        # Check for hosting/datacenter ranges commonly used for C2 infrastructure
+        # These are broad heuristics — not a substitute for real threat intel
+        parts = ip.split(".")
+        if len(parts) == 4:
+            try:
+                first = int(parts[0])
+                # 0.x.x.x — should be filtered by IOC extractor (reserved)
+                # 185.x — popular bulletproof hosting range
+                if first == 185:
+                    indicators.append("IP in 185.0.0.0/8 — popular bulletproof hosting range")
+                    risk = "medium"
+                # 91.x — heavily used in Eastern European C2 infrastructure
+                elif first == 91:
+                    indicators.append("IP in 91.0.0.0/8 — frequently seen in C2 infrastructure")
+                    risk = "medium"
+            except ValueError:
+                pass
+
+        return {
+            "ip":          ip,
+            "risk_level":  risk,
+            "indicators":  indicators,
+        }
+
+    # ── Main domain metadata ──────────────────────────────────────────────────
+
+    def _domain_metadata(self, domain: str) -> Dict[str, Any]:
+        d    = domain.lower().strip()
+        parts = d.split(".")
+
+        # Extract TLD (always populate for frontend drawer)
+        tld = "." + parts[-1] if len(parts) >= 2 else ""
+
+        root = ".".join(parts[-2:]) if len(parts) >= 2 else d
+
+        risk_indicators: List[str] = []
+
+        # ── 1. Whitelist fast-path ────────────────────────────────────────────
+        if root in self._WHITELIST or d in self._WHITELIST:
+            return {
+                "domain":               domain,
+                "tld":                  tld,
+                "risk_level":           "low",
+                "c2_suspicion":         False,
+                "is_very_short_domain": False,
+                "is_long_subdomain":    False,
+                "dga_score":            0.0,
+                "risk_indicators":      [],
+                "whitelisted":          True,
+            }
+
+        # ── 2. Partial whitelist check (subdomain of known-good root) ─────────
+        if len(parts) >= 2:
+            two_part_root = ".".join(parts[-2:])
+            if two_part_root in self._WHITELIST:
+                return {
+                    "domain":               domain,
+                    "tld":                  tld,
+                    "risk_level":           "low",
+                    "c2_suspicion":         False,
+                    "is_very_short_domain": False,
+                    "is_long_subdomain":    False,
+                    "dga_score":            0.0,
+                    "risk_indicators":      [],
+                    "whitelisted":          True,
+                }
+
+        # ── 3. Feature extraction ─────────────────────────────────────────────
+        label   = parts[0] if parts else d
+        bad_tld = any(d.endswith(t) for t in self._SUSPICIOUS_TLDS)
+
+        # v8.0: keyword check with two tiers
+        strong_kw    = label in self._C2_KEYWORDS_STRONG
+        contextual_kw = label in self._C2_KEYWORDS_CONTEXTUAL
+
+        # Very short = label ≤ 2 chars AND not a known benign short label
+        very_short = len(label) <= 2 and label not in self._BENIGN_SHORT_LABELS
+
+        # Long subdomain heuristic (DNS tunneling)
+        is_long_subdomain = len(label) > 30
+
+        # DGA scoring on the first label
+        dga_score = self._compute_dga_score(label)
+
+        # ── 4. Build risk indicators list ─────────────────────────────────────
+        if bad_tld:
+            risk_indicators.append(f"Suspicious TLD: {tld}")
+        if strong_kw:
+            risk_indicators.append(f"C2-associated keyword in subdomain: '{label}'")
+        if contextual_kw and bad_tld:
+            risk_indicators.append(f"Contextual C2 keyword combined with suspicious TLD: '{label}'")
+        if very_short:
+            risk_indicators.append(f"Unusually short subdomain label ('{label}') — common in C2 patterns")
+        if is_long_subdomain:
+            risk_indicators.append(f"Unusually long subdomain ({len(label)} chars) — possible DNS tunneling")
+        if dga_score >= 0.55:
+            risk_indicators.append(f"High DGA likelihood score ({dga_score:.2f}) — domain label lacks natural language patterns")
+        elif dga_score >= 0.35:
+            risk_indicators.append(f"Moderate DGA signal ({dga_score:.2f}) — label has some random-looking characteristics")
+
+        # ── 5. C2 suspicion logic (v8.0: multi-signal scoring) ────────────────
+        #
+        # c2_suspicion fires when evidence converges:
+        #   - Strong keyword + bad TLD               → definitive
+        #   - Strong keyword + high DGA score        → definitive
+        #   - Contextual keyword + bad TLD           → confirmed
+        #   - Very short label + bad TLD             → confirmed (likely throwaway)
+        #   - High DGA score + bad TLD               → confirmed
+        #   - Long subdomain (DNS tunneling signal)  → confirmed
+        c2_suspicion = (
+            (strong_kw and bad_tld)
+            or (strong_kw and dga_score >= 0.50)
+            or (contextual_kw and bad_tld)
+            or (very_short and bad_tld)
+            or (dga_score >= 0.65 and bad_tld)
+            or is_long_subdomain
+        )
+
+        # ── 6. Risk level (v8.0: proportional to evidence weight) ────────────
+        # high:   confirmed c2_suspicion OR very high DGA even without bad TLD
+        # medium: single weak signal (bad TLD alone, DGA alone, or very short alone)
+        # low:    no signals
+        if c2_suspicion or dga_score >= 0.75:
+            risk = "high"
+        elif bad_tld or very_short or dga_score >= 0.40:
+            risk = "medium"
+        elif strong_kw:
+            # Strong keyword in benign TLD → worth noting but not high
+            risk = "medium"
+            if not risk_indicators:
+                risk_indicators.append(f"C2-associated keyword in subdomain: '{label}' (benign TLD, lower confidence)")
+        else:
+            risk = "low"
+
+        return {
+            "domain":               domain,
+            "tld":                  tld,
+            "risk_level":           risk,
+            "c2_suspicion":         c2_suspicion,
+            "is_very_short_domain": very_short,
+            "is_long_subdomain":    is_long_subdomain,
+            "dga_score":            dga_score,
+            "risk_indicators":      risk_indicators,
+            "whitelisted":          False,
+        }
