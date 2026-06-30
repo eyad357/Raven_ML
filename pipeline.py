@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 
 from data_cleaning import DataCleaner
 from file_analyzer import FileAnalyzer
@@ -251,11 +252,7 @@ class MalwareAnalysisPipeline:
             if name == "pe_parsing":
                 return [], {"is_pe": False, "structure_consistent": True}, 0
             if name == "string_extraction":
-<<<<<<< HEAD
-                return [], {"total": 0, "obfuscated_ratio": 0.0, "likely_obfuscated": False}
-=======
                 return [], {"total": 0, "obfuscated_ratio": 0.0, "likely_obfuscated": False, "truncated": False}
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
             if name == "ioc_extraction":
                 return {}
             if name == "domain_analysis":
@@ -288,11 +285,7 @@ class MalwareAnalysisPipeline:
     def _extract_strings(self) -> tuple:
         """Returns (strings, string_analysis)."""
         extractor = StringExtractor(self.file_path)
-<<<<<<< HEAD
-        strings   = extractor.extract()
-=======
         strings, truncated = extractor.extract_with_metadata()
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         try:
             analysis = extractor.analyze_string_quality(strings)
         except Exception as exc:
@@ -353,7 +346,6 @@ def _merge_domains_detailed(
 # ── CLI entry point ───────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    import sys
     if len(sys.argv) > 1:
         path = os.path.normpath(sys.argv[1].strip().strip('"'))
     else:
@@ -363,6 +355,8 @@ if __name__ == "__main__":
     if not os.path.isfile(path):
         raise SystemExit(f"File not found: {path}")
 
+    setup_logger()
     report = MalwareAnalysisPipeline(path).run()
-    print("\n=== ANALYSIS RESULT ===")
-    print(json.dumps(report, indent=4, ensure_ascii=False))
+    # Write the JSON report to stdout so the caller can pipe or redirect it.
+    # Use sys.stdout explicitly; logger uses stderr so they don't interleave.
+    sys.stdout.write(json.dumps(report, indent=4, ensure_ascii=False) + "\n")

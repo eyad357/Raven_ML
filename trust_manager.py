@@ -1152,9 +1152,10 @@ class TrustManager:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _self_test() -> None:
-    print("=" * 70)
-    print("TrustManager v7.1 Self-Test — Git-2.54.0-64bit scenario")
-    print("=" * 70)
+    _log = logging.getLogger(__name__ + ".self_test")
+    _log.info("=" * 70)
+    _log.info("TrustManager v7.1 Self-Test — Git-2.54.0-64bit scenario")
+    _log.info("=" * 70)
 
     raw_result: Dict[str, Any] = {
         "score":          92,
@@ -1232,29 +1233,34 @@ def _self_test() -> None:
         apis=apis,
     )
 
-    print(f"\nRaw Score  : {raw_result['score']}/100  →  "
-          f"Adjusted Score : {adjusted['score']}/100")
-    print(f"Raw Class  : {raw_result['classification']}  →  "
-          f"Adjusted Class : {adjusted['classification']}")
-    print(f"\nTrust Tier : {adjusted['trust_decision']['tier']}")
-    print(f"Reason     : {adjusted['trust_decision']['reason']}")
-    print(f"Suppressed : {adjusted['trust_decision']['suppressed_flags']}")
-    print(f"\nNetwork Profile:")
+    _log.info(
+        "Raw Score: %d/100  →  Adjusted Score: %d/100",
+        raw_result["score"], adjusted["score"],
+    )
+    _log.info(
+        "Raw Class: %s  →  Adjusted Class: %s",
+        raw_result["classification"], adjusted["classification"],
+    )
+    td = adjusted["trust_decision"]
+    _log.info("Trust Tier : %s", td["tier"])
+    _log.info("Reason     : %s", td["reason"])
+    _log.info("Suppressed : %s", td["suppressed_flags"])
+
     net = adjusted["trust_decision"]["network"]
-    print(f"  Whitelisted Ratio   : {net['whitelisted_ratio']:.0%}")
-    print(f"  Installer Profile   : {net['installer_profile']}")
-    print(f"  Suspicion Score     : {net['suspicion_score']:.3f}")
+    _log.info(
+        "Network — Whitelisted: %.0f%%  Installer: %s  Suspicion: %.3f",
+        net["whitelisted_ratio"] * 100,
+        net["installer_profile"],
+        net["suspicion_score"],
+    )
 
-    # v7.1: verify human_summary matches adjusted verdict
     hs = adjusted.get("human_summary", {})
-    print(f"\nRebuilt Human Summary (v7.1):")
-    print(f"  Verdict Sentence : {hs.get('verdict_sentence','')[:80]}...")
-    print(f"  Verdict          : {hs.get('verdict','')}")
-    print(f"  Score            : {hs.get('score','')}")
+    _log.info("Human Summary — Verdict: %s  Score: %s", hs.get("verdict"), hs.get("score"))
+    _log.info("Verdict sentence: %s", hs.get("verdict_sentence", "")[:80])
     for r in hs.get("reasons", []):
-        print(f"  Reason: {r}")
+        _log.info("  Reason: %s", r)
 
-    print(f"\nFinal Flags: {adjusted['flags']}")
+    _log.info("Final Flags: %s", adjusted["flags"])
 
     assert adjusted["score"] <= 20,   f"Score should be ≤20, got {adjusted['score']}"
     assert adjusted["classification"] == "BENIGN / LOW RISK", \
@@ -1275,11 +1281,10 @@ def _self_test() -> None:
     assert hs.get("verdict") == "Safe", \
         f"human_summary.verdict should be 'Safe', got {hs.get('verdict')}"
 
-    print("\n✅  All v7.1 assertions passed — human_summary is verdict-consistent.")
+    _log.info("All v7.1 assertions passed — human_summary is verdict-consistent.")
 
 
 if __name__ == "__main__":
-    import logging
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s | %(levelname)s | %(message)s")
     _self_test()

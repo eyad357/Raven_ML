@@ -52,14 +52,6 @@ class TestRuleLoading:
         info = scanner.get_rule_info()
         assert info["loaded_rules"] > 0, "Expected at least one loaded rule"
 
-<<<<<<< HEAD
-    def test_azorult_skipped(self, scanner):
-        """MALW_AZORULT.yar uses pe.sync which was removed — must be in failed list."""
-        failed = scanner.get_rule_info()["failed_rule_files"]
-        names = [f.split(":")[0] for f in failed]
-        assert any("AZORULT" in n for n in names), (
-            "MALW_AZORULT.yar should appear in failed_rule_files due to invalid field 'sync'"
-=======
     def test_azorult_compiles_and_detects(self, scanner):
         """
         Production hardening phase 1: MALW_AZORULT.yar previously failed to
@@ -127,7 +119,6 @@ class TestRuleLoading:
         assert elapsed < 5.0, (
             f"Scan of 5MB random file took {elapsed:.2f}s — "
             f"possible regression of the grammer_massacre empty-alternation bug"
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         )
 
     def test_elf_rules_load(self, scanner):

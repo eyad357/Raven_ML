@@ -42,16 +42,15 @@ DOMAIN INTELLIGENCE  (MAJOR IMPROVEMENT)
 BACKWARD COMPATIBILITY: All existing fields preserved. New fields are
 additive — no existing keys are removed or renamed.
 
-v8.1 changes (production hardening phase 1)
+v8.2 changes (production hardening phase 2)
 ---------------------------------------------
-* Added structured logging. Previously every file-read failure was silently
-  swallowed by a bare `except OSError: return <default>`, which meant a
-  permission error, a file deleted mid-scan, or a disk I/O fault produced
-  no trace anywhere — the pipeline would simply receive `entropy: 0.0` or
-  `magic: None` with zero indication anything had gone wrong. Each I/O
-  failure path now logs at WARNING with the file path and original
-  exception before returning the same safe default as before (return
-  values and dict shapes are unchanged — this is observability-only).
+* Magic bytes are now cached within the FileAnalyzer instance via
+  _magic_cache. Previously analyze() called _get_magic() three times in
+  a single invocation (once for the raw magic field, once inside
+  _get_file_type(), once inside _is_pe()), opening the file three times for
+  eight bytes each read. The sentinel-based cache (_MAGIC_UNSET) reduces
+  this to a single open per instance lifetime while preserving the exact
+  same observable behaviour for callers.
 """
 
 import logging
@@ -79,6 +78,10 @@ _MAGIC_MAP: Dict[str, str] = {
     "CAFEBABE": "Java Class / Mach-O Universal",
 }
 
+# Sentinel used by FileAnalyzer._get_magic() to distinguish "not yet read"
+# from "read but returned None (I/O error)".
+_MAGIC_UNSET = object()
+
 
 class FileAnalyzer:
     """
@@ -92,16 +95,23 @@ class FileAnalyzer:
 
     def __init__(self, file_path: str) -> None:
         self.file_path = file_path
+        # Magic bytes are read once and cached so that analyze(), _get_file_type(),
+        # and _is_pe() all share a single file-open rather than each opening the
+        # file independently. The sentinel value _MAGIC_UNSET distinguishes "not
+        # yet read" from "read and returned None (I/O error)".
+        self._magic_cache: Optional[str] = _MAGIC_UNSET  # type: ignore[assignment]
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def analyze(self) -> Dict[str, Any]:
         """Return a file-level metadata dict."""
+        # Read magic once; _get_file_type() and _is_pe() reuse the cache.
+        magic = self._get_magic()
         return {
             "name":          os.path.basename(self.file_path),
             "path":          self.file_path,
             "size":          self._get_size(),
-            "magic":         self._get_magic(),
+            "magic":         magic,
             "file_type":     self._get_file_type(),
             "entropy":       self._get_file_entropy(),
             "is_pe":         self._is_pe(),
@@ -132,12 +142,15 @@ class FileAnalyzer:
             return 0
 
     def _get_magic(self) -> Optional[str]:
+        if self._magic_cache is not _MAGIC_UNSET:
+            return self._magic_cache          # type: ignore[return-value]
         try:
             with open(self.file_path, "rb") as fh:
-                return fh.read(8).hex().upper()
+                self._magic_cache = fh.read(8).hex().upper()
         except OSError as exc:
             logger.warning("Cannot read magic bytes for %s: %s", self.file_path, exc)
-            return None
+            self._magic_cache = None
+        return self._magic_cache
 
     def _get_file_type(self) -> str:
         magic = self._get_magic() or ""

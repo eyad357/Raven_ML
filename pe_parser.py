@@ -1,5 +1,5 @@
 """
-Raven Malware Engine — PE Parser v3.0
+Raven Malware Engine — PE Parser v3.1
 ======================================
 Parses Windows Portable Executable (PE) files and extracts:
   - File metadata   (timestamp, machine type, subsystem, checksum, section count)
@@ -8,16 +8,23 @@ Parses Windows Portable Executable (PE) files and extracts:
   - Import table    (DLL:function pairs)
   - Suspicious indicators (dangerous API imports, tiered)
 
+v3.1 changes (production hardening phase 2)
+--------------------------------------------
+* `datetime` import moved to module top level. Previously it was nested
+  inside _get_timestamp() — a deferred import that re-executes the module
+  lookup on every call and hides the dependency from static analysis tools.
+* All silent `except Exception` handlers now log at DEBUG level so field
+  extraction failures are visible under verbose logging without being
+  noisy in normal operation.
+
 v3.0 changes over v2.0
 -----------------------
 * Signature-based detection: _validate_file() now reads the first two bytes
   to detect MZ header rather than relying solely on file extension.  Renamed
   PE files (e.g. malware.bin, no extension) are parsed correctly.
-
 * Extension whitelist retained as a SECONDARY check with a clear log message
   rather than a hard raise.  If the file has an MZ header the parser proceeds
   regardless of extension.
-
 * All public names and return-dict keys are identical to v2.0.
 """
 
@@ -26,6 +33,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import datetime
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
@@ -200,12 +208,12 @@ class PEParser:
 
     def _get_timestamp(self) -> Optional[str]:
         try:
-            import datetime
             ts = self._pe.FILE_HEADER.TimeDateStamp
             return datetime.datetime.utcfromtimestamp(ts).strftime(
                 "%Y-%m-%d %H:%M:%S UTC"
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Timestamp extraction failed: %s", exc)
             return None
 
     def _get_machine_type(self) -> str:
@@ -215,7 +223,8 @@ class PEParser:
                 self._pe.FILE_HEADER.Machine,
                 f"Unknown (0x{self._pe.FILE_HEADER.Machine:04X})",
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Machine type extraction failed: %s", exc)
             return "Unknown"
 
     def _get_subsystem(self) -> str:
@@ -229,7 +238,8 @@ class PEParser:
                 self._pe.OPTIONAL_HEADER.Subsystem,
                 f"Unknown ({self._pe.OPTIONAL_HEADER.Subsystem})",
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Subsystem extraction failed: %s", exc)
             return "Unknown"
 
     def _get_checksum(self) -> Dict[str, Any]:
@@ -241,13 +251,15 @@ class PEParser:
                 "computed": self._fmt(computed),
                 "valid":    stored == computed,
             }
-        except Exception:
+        except Exception as exc:
+            logger.debug("Checksum extraction failed: %s", exc)
             return {"stored": None, "computed": None, "valid": None}
 
     def _get_section_count(self) -> Dict[str, Any]:
         try:
             count = self._pe.FILE_HEADER.NumberOfSections
-        except Exception:
+        except Exception as exc:
+            logger.debug("Section count extraction failed: %s", exc)
             return {"count": 0, "risk_label": "UNKNOWN"}
         if count == 1:
             label = "VERY_LOW_SECTION_COUNT"
@@ -262,13 +274,15 @@ class PEParser:
     def _get_entry_point(self) -> Optional[Dict[str, Any]]:
         try:
             return self._fmt(self._pe.OPTIONAL_HEADER.AddressOfEntryPoint)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Entry point extraction failed: %s", exc)
             return None
 
     def _get_image_base(self) -> Optional[Dict[str, Any]]:
         try:
             return self._fmt(self._pe.OPTIONAL_HEADER.ImageBase)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Image base extraction failed: %s", exc)
             return None
 
     def _get_sections(self) -> List[Dict[str, Any]]:

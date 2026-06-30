@@ -74,21 +74,29 @@ class TestPEStructureValidation:
         validate a few header fields and sample 200KB for entropy. On a
         large file this was a multi-hundred-MB allocation for a function
         that only needs the first few KB plus a 200KB entropy window.
+
+        Uses psutil for cross-platform RSS measurement (replaces the
+        Unix-only `resource` module that caused failures on Windows).
+        The test is skipped automatically if psutil is not installed.
         """
-        import resource
+        psutil = pytest.importorskip(
+            "psutil",
+            reason="psutil required for memory-bounded regression test (pip install psutil)",
+        )
 
         size = 60 * 1024 * 1024   # 60 MB
         p = tmp_path / "large.exe"
         p.write_bytes(_make_pe(size))
 
-        mem_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        proc = psutil.Process()
+        mem_before = proc.memory_info().rss   # bytes, cross-platform
         result = FileAnalyzer(str(p))._validate_pe_structure()
-        mem_after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        mem_after = proc.memory_info().rss
 
         assert result["is_valid_pe"] is True
-        delta_mb = (mem_after - mem_before) / 1024
+        delta_mb = (mem_after - mem_before) / (1024 * 1024)
         assert delta_mb < 30, (
-            f"Memory delta {delta_mb:.1f}MB suggests the full 60MB file was "
+            f"Memory delta {delta_mb:.1f} MB suggests the full 60 MB file was "
             f"loaded into memory instead of using a bounded read window"
         )
 

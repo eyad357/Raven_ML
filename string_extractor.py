@@ -56,6 +56,7 @@ backward-compatible entry point used by pipeline.py.
 import logging
 import math
 import mmap
+import os
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -146,7 +147,6 @@ class StringExtractor:
         return self._extract_impl()
 
     def _extract_impl(self) -> Tuple[List[str], bool]:
-        import os
         try:
             file_size = os.path.getsize(self.file_path)
         except OSError as exc:

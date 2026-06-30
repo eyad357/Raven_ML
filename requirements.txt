@@ -20,14 +20,15 @@ flask>=3.0.0,<4.0
 flask-cors>=4.0.0
 werkzeug>=3.0.0               # pulled in by flask; pin for security patches
 
-<<<<<<< HEAD
-=======
 # ── Production WSGI server ────────────────────────────────────────────────────
 # Pure-Python, no native build dependencies, full Windows support (unlike
 # gunicorn, which requires fork() and does not run on Windows).
 waitress>=3.0.0
 
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 # ── Testing ───────────────────────────────────────────────────────────────────
 pytest>=8.0.0
 pytest-cov>=5.0.0
+# Cross-platform process memory measurement used by memory-efficiency regression
+# tests. The resource module (Unix-only) was previously used for this purpose;
+# psutil works identically on Windows, macOS, and Linux.
+psutil>=5.9.0

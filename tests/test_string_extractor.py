@@ -106,10 +106,14 @@ class TestMemoryEfficiency:
         Regression test: extraction should not require allocating the
         entire file content in a separate Python bytes object when mmap
         is available. We can't easily assert mmap was used directly, but
-        we can assert the operation completes quickly and doesn't blow up
-        memory disproportionately to file size for a moderately large file.
+        we can assert the operation completes quickly and doesn't allocate
+        memory disproportionate to the file size.
+
+        Uses psutil for cross-platform RSS measurement (replaces the
+        Unix-only `resource` module that caused failures on Windows).
+        RSS check is skipped automatically if psutil is not installed;
+        the timing and correctness assertions always run.
         """
-        import resource
         import time
 
         content = os.urandom(15 * 1024 * 1024)   # 15 MB of random bytes
@@ -118,12 +122,33 @@ class TestMemoryEfficiency:
         p = tmp_path / "large.bin"
         p.write_bytes(content)
 
+        # ── Optional RSS measurement ──────────────────────────────────────────
+        try:
+            import psutil
+            proc = psutil.Process()
+            mem_before = proc.memory_info().rss
+        except ImportError:
+            proc = None
+            mem_before = 0
+
         t0 = time.time()
         strings, truncated = StringExtractor(str(p)).extract_with_metadata()
         elapsed = time.time() - t0
 
+        # ── Timing assertion (always runs) ────────────────────────────────────
         assert elapsed < 10.0, f"Extraction took {elapsed:.2f}s — possible regression"
+
+        # ── Correctness assertion (always runs) ───────────────────────────────
         assert any("test.example" in s for s in strings)
+
+        # ── Memory assertion (runs only when psutil is available) ─────────────
+        if proc is not None:
+            mem_after = proc.memory_info().rss
+            delta_mb = (mem_after - mem_before) / (1024 * 1024)
+            assert delta_mb < 30, (
+                f"Memory delta {delta_mb:.1f} MB suggests the full 15 MB file was "
+                f"read into memory rather than accessed via mmap"
+            )
 
 
 class TestStringScoring:

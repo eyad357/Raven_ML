@@ -65,21 +65,29 @@ class TestMemoryEfficiency:
         used to read the entire file into memory before chunking it,
         defeating the purpose of streaming. Peak RSS delta for a large
         file must stay well below the file size.
+
+        Uses psutil for cross-platform RSS measurement (replaces the
+        Unix-only `resource` module that caused failures on Windows).
+        The test is skipped automatically if psutil is not installed.
         """
-        import resource
+        psutil = pytest.importorskip(
+            "psutil",
+            reason="psutil required for memory-bounded regression test (pip install psutil)",
+        )
 
         content = os.urandom(40 * 1024 * 1024)   # 40 MB
         p = tmp_path / "large.bin"
         p.write_bytes(content)
 
-        mem_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        proc = psutil.Process()
+        mem_before = proc.memory_info().rss   # bytes, cross-platform
         HashCalculator(str(p)).calculate_hashes()
-        mem_after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        mem_after = proc.memory_info().rss
 
-        delta_mb = (mem_after - mem_before) / 1024
+        delta_mb = (mem_after - mem_before) / (1024 * 1024)
         assert delta_mb < 20, (
-            f"Memory delta {delta_mb:.1f}MB suggests the full file was "
-            f"loaded into memory instead of streamed (file was 40MB)"
+            f"Memory delta {delta_mb:.1f} MB suggests the full file was "
+            f"loaded into memory instead of streamed (file was 40 MB)"
         )
 
 

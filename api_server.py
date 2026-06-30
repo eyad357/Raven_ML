@@ -53,25 +53,19 @@ from werkzeug.utils import secure_filename
 from logger import setup_logger
 from pipeline import MalwareAnalysisPipeline
 from yara_scanner import YaraScanner
-<<<<<<< HEAD
-=======
 from session_store import SessionStore
 from config import RavenConfig
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 
 # ── Application setup ─────────────────────────────────────────────────────────
 
 setup_logger()
 logger = logging.getLogger(__name__)
-<<<<<<< HEAD
-=======
 
 # Production hardening phase 1: configuration is now environment-variable
 # driven (see config.py) instead of hardcoded. Defaults are unchanged from
 # the previous hardcoded values, so existing deployments behave identically
 # unless the corresponding RAVEN_* environment variable is explicitly set.
 _cfg = RavenConfig.from_env()
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
@@ -85,13 +79,8 @@ _SESSION_DB     = os.path.join(_BASE_DIR, _cfg.session_db_path)
 os.makedirs(_UPLOAD_DIR,     exist_ok=True)
 os.makedirs(_QUARANTINE_DIR, exist_ok=True)
 
-<<<<<<< HEAD
-# Maximum upload size: 200 MB
-app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
-=======
 # Maximum upload size (default: 200 MB, override via RAVEN_MAX_UPLOAD_MB)
 app.config["MAX_CONTENT_LENGTH"] = _cfg.max_content_length_mb * 1024 * 1024
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 
 # Accepted MIME types (defense-in-depth; extension check is secondary)
 _ACCEPTED_MIMES = {
@@ -115,15 +104,6 @@ _ACCEPTED_MIMES = {
     "application/x-powershell",
 }
 
-<<<<<<< HEAD
-# Session TTL: 24 hours
-_SESSION_TTL = 86400
-
-# In-memory session registry
-# { session_id: { "original_name", "safe_name", "upload_path", "created_at" } }
-_sessions: dict[str, dict] = {}
-_last_session_id: Optional[str] = None
-=======
 # Production hardening phase 1: persistent, restart-safe, thread-safe
 # session storage. Replaces the previous in-memory dict, which lost every
 # active session (and therefore the ability to /quarantine or
@@ -134,7 +114,6 @@ _session_store = SessionStore(
     ttl_seconds=_cfg.session_ttl_seconds,
     cleanup_interval_seconds=_cfg.session_cleanup_interval_seconds,
 )
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 
 # ── YARA cache warm at startup ────────────────────────────────────────────────
 
@@ -170,17 +149,6 @@ def _safe_remove(path: str) -> None:
         logger.warning("Failed to remove temporary file %s: %s", path, exc)
 
 
-<<<<<<< HEAD
-def _cleanup_old_sessions() -> None:
-    """Remove session records older than _SESSION_TTL."""
-    cutoff = time.time() - _SESSION_TTL
-    expired = [sid for sid, s in _sessions.items() if s.get("created_at", 0) < cutoff]
-    for sid in expired:
-        _sessions.pop(sid, None)
-
-
-=======
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 def _validate_upload_path(path: str) -> bool:
     r"""
     Return True if path is safely inside _UPLOAD_DIR (no traversal).
@@ -249,18 +217,6 @@ def analyze():
 
     upload_path = _extended_path(raw_path)
 
-<<<<<<< HEAD
-    # ── Session registration ───────────────────────────────────────────────────
-    _cleanup_old_sessions()
-    session_id = short_uid
-    _sessions[session_id] = {
-        "original_name": upload.filename,
-        "safe_name":     safe_name,
-        "upload_path":   upload_path,
-        "created_at":    time.time(),
-    }
-    _last_session_id = session_id
-=======
     # ── Session registration (SQLite-backed, restart-safe) ────────────────────
     session_id = short_uid
     _session_store.create(
@@ -269,7 +225,6 @@ def analyze():
         safe_name=safe_name,
         upload_path=upload_path,
     )
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
 
     # ── Save and analyse ──────────────────────────────────────────────────────
     try:
@@ -322,22 +277,15 @@ def quarantine_file():
     body       = request.get_json(silent=True) or {}
     session_id = body.get("session_id") or _session_store.get_last()
 
-<<<<<<< HEAD
-    if not session_id or session_id not in _sessions:
-=======
     if not session_id:
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         return _error("No active session found", status=404)
 
     session = _session_store.get(session_id)
     if session is None:
         return _error("No active session found", status=404)
 
-<<<<<<< HEAD
-=======
     src = session["upload_path"]
 
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
     if not os.path.isfile(src):
         return jsonify({
             "status":  "warning",
@@ -372,22 +320,15 @@ def remove_threat():
     body       = request.get_json(silent=True) or {}
     session_id = body.get("session_id") or _session_store.get_last()
 
-<<<<<<< HEAD
-    if not session_id or session_id not in _sessions:
-=======
     if not session_id:
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         return _error("No active session found", status=404)
 
     session = _session_store.get(session_id)
     if session is None:
         return _error("No active session found", status=404)
 
-<<<<<<< HEAD
-=======
     src = session["upload_path"]
 
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
     if not os.path.isfile(src):
         return jsonify({"status": "warning", "message": "File has already been removed."}), 200
 
@@ -478,10 +419,6 @@ def method_not_allowed(_e):
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
-<<<<<<< HEAD
-
-if __name__ == "__main__":
-=======
 #
 # PRODUCTION DEPLOYMENT NOTE (hardening phase 1):
 # Running this module directly (`python api_server.py`) starts Flask's
@@ -505,5 +442,4 @@ if __name__ == "__main__":
         "Starting Flask's built-in development server. "
         "This is NOT suitable for production — use 'python wsgi.py' instead."
     )
->>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
     app.run(host="0.0.0.0", port=5000, debug=False)
