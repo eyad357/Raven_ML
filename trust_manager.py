@@ -244,7 +244,34 @@ class TrustDecision:
 # ══════════════════════════════════════════════════════════════════════════════
 
 class VirusTotalAdapter:
-    _CACHE_TTL = 86_400
+    """
+    Optional VirusTotal cloud-reputation lookup, used by TrustManager.apply()
+    as one signal among many. Disabled entirely (zero network calls) unless
+    VT_API_KEY is set in the environment or passed explicitly — this is the
+    default, zero-overhead state for most deployments.
+
+    v2.0 (production hardening phase 1)
+    --------------------------------------
+    CIRCUIT BREAKER: lookup() is called synchronously on every single file
+    analysis when VT integration is enabled. Previously, if the VirusTotal
+    API became slow or unreachable, EVERY scan would still pay the full
+    5-second urlopen timeout with no backoff — a degraded or rate-limited
+    VT endpoint could silently turn a sub-second local scan into a 5-second
+    one for every file, indefinitely. A simple circuit breaker now trips
+    after _FAILURE_THRESHOLD consecutive failures and skips network calls
+    entirely for _COOLDOWN_SECONDS, falling back to ("unknown", 0.0) — the
+    same value already returned on any individual lookup failure — without
+    paying the timeout cost on every request during an outage.
+
+    OBSERVABILITY: cache load/save failures were previously swallowed by
+    bare `except Exception: pass` with zero logging — a corrupted or
+    unwritable cache file would fail silently forever. Both paths now log
+    at WARNING with the underlying exception.
+    """
+
+    _CACHE_TTL          = 86_400
+    _FAILURE_THRESHOLD  = 3      # consecutive failures before breaker trips
+    _COOLDOWN_SECONDS    = 120    # how long to skip network calls once tripped
 
     def __init__(
         self,
@@ -254,6 +281,8 @@ class VirusTotalAdapter:
         self._key        = api_key or os.environ.get("VT_API_KEY", "")
         self._cache_path = cache_path
         self._cache: Dict[str, Tuple[str, float, float]] = {}
+        self._consecutive_failures = 0
+        self._breaker_tripped_at: Optional[float] = None
         self._load_cache()
 
     def _load_cache(self) -> None:
@@ -262,15 +291,51 @@ class VirusTotalAdapter:
         try:
             with open(self._cache_path) as fh:
                 self._cache = json.load(fh)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "VirusTotal cache load failed (%s) — starting with empty cache: %s",
+                self._cache_path, exc,
+            )
 
     def _save_cache(self) -> None:
         try:
             with open(self._cache_path, "w") as fh:
                 json.dump(self._cache, fh)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "VirusTotal cache save failed (%s) — lookup results for this "
+                "session will not persist across restarts: %s",
+                self._cache_path, exc,
+            )
+
+    def _breaker_is_open(self) -> bool:
+        """True if the circuit breaker is currently tripped (skip network calls)."""
+        if self._breaker_tripped_at is None:
+            return False
+        if time.time() - self._breaker_tripped_at >= self._COOLDOWN_SECONDS:
+            # Cooldown elapsed — allow one more attempt (half-open state)
+            logger.info(
+                "VirusTotal circuit breaker cooldown elapsed — "
+                "allowing next lookup attempt"
+            )
+            self._breaker_tripped_at = None
+            self._consecutive_failures = 0
+            return False
+        return True
+
+    def _record_failure(self) -> None:
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self._FAILURE_THRESHOLD and self._breaker_tripped_at is None:
+            self._breaker_tripped_at = time.time()
+            logger.warning(
+                "VirusTotal circuit breaker TRIPPED after %d consecutive failures — "
+                "skipping network calls for %ds",
+                self._consecutive_failures, self._COOLDOWN_SECONDS,
+            )
+
+    def _record_success(self) -> None:
+        self._consecutive_failures = 0
+        self._breaker_tripped_at = None
 
     def lookup(self, sha256: str) -> Tuple[str, float]:
         if not self._key:
@@ -280,6 +345,14 @@ class VirusTotalAdapter:
             status, conf, ts = self._cache[h]
             if time.time() - ts < self._CACHE_TTL:
                 return status, conf
+
+        if self._breaker_is_open():
+            logger.debug(
+                "VirusTotal circuit breaker open — skipping network call for %s",
+                h[:16],
+            )
+            return "unknown", 0.0
+
         try:
             import urllib.request
             url = f"https://www.virustotal.com/api/v3/files/{h}"
@@ -302,9 +375,11 @@ class VirusTotalAdapter:
                 status, conf = "unknown", 0.50
             self._cache[h] = (status, conf, time.time())
             self._save_cache()
+            self._record_success()
             return status, conf
         except Exception as exc:
             logger.debug("VirusTotal lookup failed for %s: %s", h[:16], exc)
+            self._record_failure()
             return "unknown", 0.0
 
 

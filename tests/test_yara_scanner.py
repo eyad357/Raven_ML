@@ -52,12 +52,82 @@ class TestRuleLoading:
         info = scanner.get_rule_info()
         assert info["loaded_rules"] > 0, "Expected at least one loaded rule"
 
+<<<<<<< HEAD
     def test_azorult_skipped(self, scanner):
         """MALW_AZORULT.yar uses pe.sync which was removed — must be in failed list."""
         failed = scanner.get_rule_info()["failed_rule_files"]
         names = [f.split(":")[0] for f in failed]
         assert any("AZORULT" in n for n in names), (
             "MALW_AZORULT.yar should appear in failed_rule_files due to invalid field 'sync'"
+=======
+    def test_azorult_compiles_and_detects(self, scanner):
+        """
+        Production hardening phase 1: MALW_AZORULT.yar previously failed to
+        compile because it imported the "cuckoo" module (Cuckoo Sandbox
+        dynamic-analysis extension, not part of standard yara-python). The
+        rule was rewritten to drop the unusable cuckoo.sync.mutex() branch
+        while preserving 100% of the static detection logic. It must now
+        compile cleanly and fire on a positive sample.
+        """
+        failed = scanner.get_rule_info()["failed_rule_files"]
+        names  = [f.split(":")[0] for f in failed]
+        assert not any("AZORULT" in n for n in names), (
+            f"MALW_AZORULT.yar should compile successfully after the cuckoo-module "
+            f"compatibility fix, but appears in failed_rule_files: {failed}"
+        )
+
+        # Build a positive sample matching every static indicator in the rule
+        content = (
+            b"MZ"
+            + b"ST234LMUV56CklAopq78Brstuvwxyz01NOPQRmGHIJKWXYZabcdefgDEFhijn9+/"
+            + b"SYSInfo.txt" + b"CookieList.txt" + b"Passwords.txt"
+            + bytes.fromhex("85C0744085D2743153565789C689D78B4FFC57")
+        )
+        with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as f:
+            f.write(content)
+            sample_path = f.name
+
+        try:
+            result = scanner.scan_file(sample_path)
+            rules  = [m["rule_name"] for m in result["matches"]]
+            assert "Windows_Malware" in rules, (
+                f"AZORULT rule (Windows_Malware) did not fire on a sample "
+                f"matching all static indicators. Matches: {rules}"
+            )
+            azorult_match = next(
+                m for m in result["matches"] if m["rule_name"] == "Windows_Malware"
+            )
+            assert "Azorult_V2" in azorult_match["tags"], (
+                "Azorult_V2 tag not preserved after compatibility fix"
+            )
+        finally:
+            os.unlink(sample_path)
+
+    def test_poetrat_no_runaway_match(self, scanner, tmp_path):
+        """
+        Production hardening phase 1: $grammer_massacre in PoetRat_Python.yar
+        had a trailing empty-alternation branch (/BADD|Bad Error Happened|/)
+        that matched the empty string at every byte offset, causing
+        "too many matches" warnings and scan timeouts on large files.
+        After the fix, scanning a multi-MB file of random data must complete
+        quickly with no runaway match count.
+        """
+        import os as _os
+        large_file = tmp_path / "large_random.bin"
+        large_file.write_bytes(_os.urandom(5 * 1024 * 1024))   # 5 MB
+
+        import time
+        start  = time.perf_counter()
+        result = scanner.scan_file(str(large_file))
+        elapsed = time.perf_counter() - start
+
+        assert result["status"] == "completed", (
+            f"Scan did not complete cleanly: {result.get('error')}"
+        )
+        assert elapsed < 5.0, (
+            f"Scan of 5MB random file took {elapsed:.2f}s — "
+            f"possible regression of the grammer_massacre empty-alternation bug"
+>>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         )
 
     def test_elf_rules_load(self, scanner):

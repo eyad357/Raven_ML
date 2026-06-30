@@ -193,6 +193,7 @@ class TestAPI:
         assert data["status"] == "error"
 
     def test_quarantine_no_session(self, client):
+<<<<<<< HEAD
         """A fresh client with no prior uploads should get 404."""
         from api_server import _sessions, _last_session_id
         import api_server
@@ -210,3 +211,23 @@ class TestAPI:
 
         api_server._sessions        = saved_sessions
         api_server._last_session_id = saved_last
+=======
+        """
+        A request with no known session_id (and no prior /analyze call in
+        this test run providing a 'last session') should get 404.
+
+        Production hardening phase 1: sessions are now stored in a
+        persistent SQLite-backed SessionStore (session_store.py) rather
+        than the old in-memory dict, so this test no longer reaches into
+        private module globals — it exercises the public behavior instead:
+        passing a session_id that has never been created must 404.
+        """
+        r = client.post(
+            "/quarantine",
+            json={"session_id": "nonexistent-session-id-deadbeef"},
+            content_type="application/json",
+        )
+        assert r.status_code == 404
+        data = r.get_json()
+        assert data["status"] == "error"
+>>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)

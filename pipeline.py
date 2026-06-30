@@ -251,7 +251,11 @@ class MalwareAnalysisPipeline:
             if name == "pe_parsing":
                 return [], {"is_pe": False, "structure_consistent": True}, 0
             if name == "string_extraction":
+<<<<<<< HEAD
                 return [], {"total": 0, "obfuscated_ratio": 0.0, "likely_obfuscated": False}
+=======
+                return [], {"total": 0, "obfuscated_ratio": 0.0, "likely_obfuscated": False, "truncated": False}
+>>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
             if name == "ioc_extraction":
                 return {}
             if name == "domain_analysis":
@@ -284,7 +288,11 @@ class MalwareAnalysisPipeline:
     def _extract_strings(self) -> tuple:
         """Returns (strings, string_analysis)."""
         extractor = StringExtractor(self.file_path)
+<<<<<<< HEAD
         strings   = extractor.extract()
+=======
+        strings, truncated = extractor.extract_with_metadata()
+>>>>>>> d4fe711 (Production hardening phase 1: fix PoetRat/AZORULT YARA rules, add production WSGI deployment, SQLite session persistence, eliminate large-file memory bugs, add VirusTotal circuit breaker)
         try:
             analysis = extractor.analyze_string_quality(strings)
         except Exception as exc:
@@ -298,6 +306,11 @@ class MalwareAnalysisPipeline:
             "total":             analysis.get("total",             len(strings)),
             "obfuscated_ratio":  analysis.get("obfuscated_ratio",  0.0),
             "likely_obfuscated": bool(analysis.get("likely_obfuscated", False)),
+            # Additive field (production hardening phase 1) — does not
+            # replace or rename any existing key. True when extraction hit
+            # the _MAX_STRINGS cap (see string_extractor.py); the file may
+            # contain more distinct strings than were returned.
+            "truncated":         truncated,
         }
         return strings, safe_analysis
 

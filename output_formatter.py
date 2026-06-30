@@ -36,7 +36,10 @@ BACKWARD COMPATIBILITY
   * New fields are additive.
 """
 
+import logging
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 # ── Strings that look like domains but are framework/system symbols ─────────
 # IMPORTANT: these are matched against the SLD ONLY when the full domain has
@@ -154,8 +157,8 @@ def _classify_url_path_risk(url: str) -> Optional[str]:
         for pattern in _SUSPICIOUS_PATHS:
             if path.startswith(pattern) or path == pattern.rstrip("/"):
                 return path[:60]  # cap length for display
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("URL path risk classification skipped for %r: %s", url, exc)
     return None
 
 

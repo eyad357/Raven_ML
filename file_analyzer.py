@@ -41,11 +41,25 @@ DOMAIN INTELLIGENCE  (MAJOR IMPROVEMENT)
 
 BACKWARD COMPATIBILITY: All existing fields preserved. New fields are
 additive — no existing keys are removed or renamed.
+
+v8.1 changes (production hardening phase 1)
+---------------------------------------------
+* Added structured logging. Previously every file-read failure was silently
+  swallowed by a bare `except OSError: return <default>`, which meant a
+  permission error, a file deleted mid-scan, or a disk I/O fault produced
+  no trace anywhere — the pipeline would simply receive `entropy: 0.0` or
+  `magic: None` with zero indication anything had gone wrong. Each I/O
+  failure path now logs at WARNING with the file path and original
+  exception before returning the same safe default as before (return
+  values and dict shapes are unchanged — this is observability-only).
 """
 
+import logging
 import math
 import os
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 # Known magic-byte signatures → human-readable labels
@@ -113,14 +127,16 @@ class FileAnalyzer:
     def _get_size(self) -> int:
         try:
             return os.path.getsize(self.file_path)
-        except OSError:
+        except OSError as exc:
+            logger.warning("Cannot stat file size for %s: %s", self.file_path, exc)
             return 0
 
     def _get_magic(self) -> Optional[str]:
         try:
             with open(self.file_path, "rb") as fh:
                 return fh.read(8).hex().upper()
-        except OSError:
+        except OSError as exc:
+            logger.warning("Cannot read magic bytes for %s: %s", self.file_path, exc)
             return None
 
     def _get_file_type(self) -> str:
@@ -152,7 +168,8 @@ class FileAnalyzer:
             with open(self.file_path, "rb") as fh:
                 data = fh.read(sample_size)
             return round(self._entropy(data), 4)
-        except OSError:
+        except OSError as exc:
+            logger.warning("Cannot read file for entropy calculation %s: %s", self.file_path, exc)
             return 0.0
 
     # ── PE structure validation ───────────────────────────────────────────────
@@ -161,14 +178,41 @@ class FileAnalyzer:
         """
         Manual PE header validation without pefile — used as a pre-flight
         check and for non-PE files where pefile would raise.
+
+        PERFORMANCE (production hardening phase 1): previously read the
+        ENTIRE file into memory (`fh.read()`) just to validate a handful
+        of header fields and sample the first 200KB for entropy. On a
+        397MB file (observed in production logs) that's a 397MB allocation
+        for a function that only ever inspects the first few hundred
+        bytes. Now reads only the header region needed for offset
+        validation, plus the entropy sample window — true total file
+        size (needed for offset bounds-checking) comes from os.path.getsize()
+        instead of len(full_file_bytes).
         """
         try:
-            with open(self.file_path, "rb") as fh:
-                data = fh.read()
+            total_size = os.path.getsize(self.file_path)
         except OSError as exc:
+            logger.warning("Cannot stat file for PE structure validation %s: %s", self.file_path, exc)
             return self._malformed(str(exc))
 
-        size = len(data)
+        # Read enough for: DOS header (up to e_lfanew at 0x3C) + a generous
+        # margin for the PE/COFF/Optional headers that follow at a
+        # variable offset. 8KB comfortably covers realistic PE headers;
+        # if e_lfanew points beyond this we still bounds-check correctly
+        # below using the real total_size and report "Truncated" rather
+        # than silently misreading garbage.
+        header_window = 8192
+        entropy_window = 200_000
+        read_size = max(header_window, entropy_window)
+
+        try:
+            with open(self.file_path, "rb") as fh:
+                data = fh.read(min(read_size, total_size))
+        except OSError as exc:
+            logger.warning("Cannot read file for PE structure validation %s: %s", self.file_path, exc)
+            return self._malformed(str(exc))
+
+        size = total_size   # true file size, used for offset bounds-checking
 
         if data[:2] != b"MZ":
             return self._malformed("Missing DOS MZ header")
@@ -178,11 +222,20 @@ class FileAnalyzer:
         pe_offset = int.from_bytes(data[0x3C:0x40], "little")
         if pe_offset <= 0 or pe_offset > size - 4:
             return self._malformed("Invalid e_lfanew PE offset")
+        if pe_offset + 4 > len(data):
+            # PE header lies beyond our read window — re-read just that
+            # region rather than assuming malformed (legitimate for PE
+            # files with an unusually large DOS stub).
+            data = self._read_at(pe_offset, 64)
+            if data is None:
+                return self._malformed("Could not read PE header region")
+            pe_offset = 0   # data is now a window starting at pe_offset
+
         if data[pe_offset:pe_offset + 4] != b"PE\x00\x00":
             return self._malformed("Missing PE signature")
 
         coff_offset = pe_offset + 4
-        if coff_offset + 20 >= size:
+        if coff_offset + 20 >= len(data):
             return self._malformed("Truncated COFF header")
 
         machine = int.from_bytes(data[coff_offset:coff_offset + 2], "little")
@@ -195,9 +248,14 @@ class FileAnalyzer:
         if not valid_opt:
             return self._malformed("Invalid Optional Header magic")
 
-        sample   = data[:min(200_000, size)]
-        entropy  = self._entropy(sample)
-        packed   = entropy > 7.2
+        # Entropy sample always comes from the start of the file (first
+        # 200KB), independent of where the PE header itself was found —
+        # re-read that window explicitly rather than relying on `data`,
+        # which may have been replaced by the small PE-header-only buffer
+        # in the large-DOS-stub fallback path above.
+        entropy_sample = self._read_at(0, min(entropy_window, size)) or b""
+        entropy = self._entropy(entropy_sample)
+        packed  = entropy > 7.2
 
         return {
             "is_valid_pe":          True,
@@ -208,6 +266,22 @@ class FileAnalyzer:
             "structure_consistent": valid_machine and valid_opt,
             "error":                None,
         }
+
+    def _read_at(self, offset: int, length: int) -> Optional[bytes]:
+        """
+        Read `length` bytes starting at `offset` in the file, without
+        loading the rest of the file into memory. Returns None on I/O error.
+        """
+        try:
+            with open(self.file_path, "rb") as fh:
+                fh.seek(offset)
+                return fh.read(length)
+        except OSError as exc:
+            logger.warning(
+                "Cannot read %d bytes at offset %d in %s: %s",
+                length, offset, self.file_path, exc,
+            )
+            return None
 
     @staticmethod
     def _malformed(reason: str) -> Dict[str, Any]:
