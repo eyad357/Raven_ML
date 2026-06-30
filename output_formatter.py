@@ -175,24 +175,28 @@ class OutputFormatter:
 
     def __init__(
         self,
-        file_info:    Dict[str, Any],
-        hashes:       Dict[str, Any],
-        data:         Dict[str, Any],
-        pe_analysis:  Dict[str, Any],
-        threat_intel: Dict[str, Any],
+        file_info:     Dict[str, Any],
+        hashes:        Dict[str, Any],
+        data:          Dict[str, Any],
+        pe_analysis:   Dict[str, Any],
+        extended_iocs: Dict[str, Any],   # v10.0: was threat_intel; now carries
+                                         # extended IOC data from IOCExtractor v10.0
     ) -> None:
-        self.file_info    = file_info    or {}
-        self.hashes       = hashes       or {}
-        self.data         = data         or {}
-        self.pe_analysis  = pe_analysis  or {}
-        self.threat_intel = threat_intel or {}
+        self.file_info     = file_info     or {}
+        self.hashes        = hashes        or {}
+        self.data          = data          or {}
+        self.pe_analysis   = pe_analysis   or {}
+        self.extended_iocs = extended_iocs or {}
+        # threat_intel is injected by the pipeline after scoring
+        self.threat_intel: Dict[str, Any] = {}
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def format(self) -> Dict[str, Any]:
         """Return the complete, structured report dict."""
-        ips = self.data.get("ips", [])
-        urls = self.data.get("urls", [])  # v9.0: pass through URL list
+        ips  = self.data.get("ips", [])
+        # URLs: prefer extended_iocs (authoritative), fall back to data dict
+        urls = self.extended_iocs.get("urls") or self.data.get("urls", [])
 
         # Filter noise domains before including in output
         raw_domain_analysis = self.data.get("domain_analysis", [])
@@ -201,10 +205,13 @@ class OutputFormatter:
             if isinstance(d, dict) and not _is_noise_domain(d)
         ]
 
-        # Pre-compute network risk summary for frontend (v9.0: further enriched)
+        # Pre-compute network risk summary for frontend
         network_risk_summary = self._compute_network_risk_summary(
             filtered_domain_analysis, ips, urls
         )
+
+        # Extended IOCs from IOCExtractor v10.0
+        ei = self.extended_iocs
 
         return {
             "file_info": {
@@ -225,6 +232,7 @@ class OutputFormatter:
                 "apis":    self.data.get("apis",    []),
                 "strings": self.data.get("strings", []),
 
+                # IPv4
                 "ips": ips,
                 "ip_status": (
                     "No IP addresses identified in static analysis"
@@ -233,25 +241,46 @@ class OutputFormatter:
                 ),
                 "ip_metadata": self.data.get("ip_extraction_metadata", {}),
 
+                # IPv6 (v10.0)
+                "ipv6": ei.get("ipv6", []),
+
                 "domains":          self.data.get("domains", []),
                 "domains_analysis": filtered_domain_analysis,
+                "urls":             urls,
 
-                "urls":            urls,   # v9.0: expose raw URLs
+                # Extended IOC fields (v10.0)
+                "emails":               ei.get("emails",              []),
+                "registry_keys":        ei.get("registry_keys",       []),
+                "win_paths":            ei.get("win_paths",           []),
+                "unix_paths":           ei.get("unix_paths",          []),
+                "embedded_hashes":      ei.get("hashes",              {}),
+                "bitcoin_addresses":    ei.get("bitcoin_addresses",   []),
+                "ethereum_addresses":   ei.get("ethereum_addresses",  []),
+                "powershell_commands":  ei.get("powershell_commands", []),
+                "suspicious_endpoints": ei.get("suspicious_endpoints",[]),
+                "user_agents":          ei.get("user_agents",         []),
 
                 "yara_matches":    self.data.get("yara_matches",    []),
+                "yara_scan_meta":  ei.get("yara_meta",              {}),
                 "string_analysis": self.data.get("string_analysis", {}),
 
-                # Pre-computed network summary (v9.0: further enriched)
+                # Pre-computed network summary
                 "network_risk_summary": network_risk_summary,
             },
 
             "pe_analysis": {
-                "entry_point":           self.pe_analysis.get("entry_point"),
-                "image_base":            self.pe_analysis.get("image_base"),
-                "sections":              self.pe_analysis.get("sections",              []),
-                "imports":               self.pe_analysis.get("imports",               []),
-                "suspicious_indicators": self.pe_analysis.get("suspicious_indicators", []),
-                "metadata":              self.pe_analysis.get("pe_metadata",           {}),
+                "entry_point":                self.pe_analysis.get("entry_point"),
+                "image_base":                 self.pe_analysis.get("image_base"),
+                "sections":                   self.pe_analysis.get("sections",              []),
+                "imports":                    self.pe_analysis.get("imports",               []),
+                "suspicious_indicators":      self.pe_analysis.get("suspicious_indicators", []),
+                "suspicious_indicators_tiered": self.pe_analysis.get(
+                    "suspicious_indicators_tiered", {}
+                ),
+                "has_critical_apis":          self.pe_analysis.get("has_critical_apis",  False),
+                "has_dangerous_apis":         self.pe_analysis.get("has_dangerous_apis", False),
+                "is_dotnet":                  self.pe_analysis.get("is_dotnet",          False),
+                "metadata":                   self.pe_analysis.get("pe_metadata",           {}),
             },
 
             # Populated by the pipeline after threat scoring
