@@ -1,7 +1,18 @@
 """
-Raven Threat Scorer v9.0
+Raven Threat Scorer v9.1
 ========================
 Professional Adaptive Malware Classification Engine
+
+v9.1 changes (production hardening phase 2)
+--------------------------------------------
+* BayesianCombiner._CATEGORY_MAP promoted from a local variable rebuilt on
+  every _category() call to a class-level constant allocated once at import
+  time.  _category() is invoked once per evidence signal per analysis run;
+  with 15–25 signals typical this eliminates 15–25 redundant dict allocations
+  and garbage-collection cycles per scan at zero correctness cost.
+
+ALL v9.0 AND EARLIER CHANGES PRESERVED VERBATIM.
+-------------------------------------------------
 
 v9.0 improvements over v8.0
 ----------------------------
@@ -1189,36 +1200,41 @@ class BayesianCombiner:
     PRIOR_MALICIOUS  = 0.05
     DAMPENING_FACTOR = 0.55
 
+    # Mapping from signal key → evidence category.  Defined as a class
+    # constant so the dict is allocated once at import time rather than
+    # being reconstructed on every call to _category() (which is invoked
+    # once per evidence signal per analysis run).
+    _CATEGORY_MAP: Dict[str, str] = {
+        "heavily_packed":          "packing",
+        "large_file_low_imports":  "packing",
+        "legitimate_installer":    "packing",
+        "low_import_count":        "packing",
+        "dotnet_managed_binary":   "packing",
+        "massive_network":         "network",
+        "high_network":            "network",
+        "moderate_network":        "network",
+        "known_good_network":      "network",
+        "c2_active":               "network",
+        "dga_beaconing":           "network",
+        "beaconing":               "network",
+        "dga_detected":            "network",
+        "excessive_network":       "network",
+        "very_high_entropy":       "entropy",
+        "elevated_entropy":        "entropy",
+        "obfuscated_strings":      "strings",
+        "string_obfuscated":       "strings",
+        "packer_section_names":    "sections",
+        "exec_writable_section":   "sections",
+        "high_entropy_sections":   "sections",
+        "broken_pe":               "sections",
+        "invalid_pe":              "sections",
+    }
+
     @classmethod
     def _category(cls, key: str) -> str:
         k = key.lower()
-        _MAP = {
-            "heavily_packed":          "packing",
-            "large_file_low_imports":  "packing",
-            "legitimate_installer":    "packing",
-            "low_import_count":        "packing",
-            "dotnet_managed_binary":   "packing",
-            "massive_network":         "network",
-            "high_network":            "network",
-            "moderate_network":        "network",
-            "known_good_network":      "network",
-            "c2_active":               "network",
-            "dga_beaconing":           "network",
-            "beaconing":               "network",
-            "dga_detected":            "network",
-            "excessive_network":       "network",
-            "very_high_entropy":       "entropy",
-            "elevated_entropy":        "entropy",
-            "obfuscated_strings":      "strings",
-            "string_obfuscated":       "strings",
-            "packer_section_names":    "sections",
-            "exec_writable_section":   "sections",
-            "high_entropy_sections":   "sections",
-            "broken_pe":               "sections",
-            "invalid_pe":              "sections",
-        }
-        if k in _MAP:
-            return _MAP[k]
+        if k in cls._CATEGORY_MAP:
+            return cls._CATEGORY_MAP[k]
         if k.startswith(("critical_api", "dangerous_api", "elevated_api")):
             return "api"
         if k.startswith("chain_"):
