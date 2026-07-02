@@ -37,7 +37,7 @@ BACKWARD COMPATIBILITY
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -503,3 +503,225 @@ class OutputFormatter:
             "all_suspicious":  all_suspicious[:20],   # up to 20 for Expert Mode
             "expert_ioc_table": expert_ioc_table[:30],  # cap for UI performance
         }
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MITRE ATT&CK MAPPING (v4.0 NEW)
+# ══════════════════════════════════════════════════════════════════════════════
+# Maps YARA rule names, tags, meta descriptions, and behavioral signals to
+# MITRE ATT&CK technique IDs and names.
+#
+# Design rationale:
+# Most YARA rules in this engine's ruleset do not carry explicit ATT&CK IDs
+# in their metadata.  This mapping uses keyword matching against:
+#   1. YARA rule names (e.g. "Inject_RemoteThread" → T1055)
+#   2. YARA tags
+#   3. YARA meta "description" fields
+#   4. Behavioral signals from the threat scorer (API calls, PE anomalies)
+#
+# Each entry maps a keyword pattern to a (technique_id, technique_name, tactic)
+# tuple.  Patterns are matched case-insensitively against the concatenated
+# string "rulename:tags:description" for each YARA match.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_MITRE_KEYWORD_MAP: List[Tuple[str, str, str, str]] = [
+    # (keyword, technique_id, technique_name, tactic)
+    # — Process injection
+    ("inject",              "T1055",    "Process Injection",                             "Defense Evasion"),
+    ("remotethre",          "T1055.003","Process Injection: Thread Execution Hijacking", "Defense Evasion"),
+    ("hollowing",           "T1055.012","Process Injection: Process Hollowing",          "Defense Evasion"),
+    ("unmapview",           "T1055.012","Process Injection: Process Hollowing",          "Defense Evasion"),
+    ("apc",                 "T1055.004","Process Injection: Asynchronous Procedure Call","Defense Evasion"),
+    # — Defense evasion
+    ("antidebug",           "T1622",    "Debugger Evasion",                              "Defense Evasion"),
+    ("antivm",              "T1497",    "Virtualization/Sandbox Evasion",                "Defense Evasion"),
+    ("antivirtualization",  "T1497",    "Virtualization/Sandbox Evasion",                "Defense Evasion"),
+    ("sandbox",             "T1497",    "Virtualization/Sandbox Evasion",                "Defense Evasion"),
+    ("antidump",            "T1027",    "Obfuscated Files or Information",               "Defense Evasion"),
+    ("obfuscat",            "T1027",    "Obfuscated Files or Information",               "Defense Evasion"),
+    ("encod",               "T1027",    "Obfuscated Files or Information",               "Defense Evasion"),
+    ("pack",                "T1027.002","Obfuscated Files or Information: Software Packing","Defense Evasion"),
+    ("upx",                 "T1027.002","Obfuscated Files or Information: Software Packing","Defense Evasion"),
+    ("vmp",                 "T1027.009","Obfuscated Files or Information: Embedded Payloads","Defense Evasion"),
+    ("hook",                "T1056.004","Input Capture: Credential API Hooking",         "Collection"),
+    ("masquerad",           "T1036",    "Masquerading",                                  "Defense Evasion"),
+    ("timestomp",           "T1070.006","Indicator Removal: Timestomp",                  "Defense Evasion"),
+    # — Persistence
+    ("autorun",             "T1547",    "Boot or Logon Autostart Execution",             "Persistence"),
+    ("startup",             "T1547.001","Boot or Logon Autostart Execution: Registry Run Keys","Persistence"),
+    ("service",             "T1543.003","Create or Modify System Process: Windows Service","Persistence"),
+    ("schedule",            "T1053",    "Scheduled Task/Job",                            "Persistence"),
+    ("taskscheduler",       "T1053.005","Scheduled Task/Job: Scheduled Task",            "Persistence"),
+    ("wmi",                 "T1047",    "Windows Management Instrumentation",            "Execution"),
+    ("tlscallback",         "T1055.005","Process Injection: Thread Local Storage",       "Defense Evasion"),
+    # — Credential access
+    ("credential",          "T1003",    "OS Credential Dumping",                         "Credential Access"),
+    ("mimikatz",            "T1003",    "OS Credential Dumping",                         "Credential Access"),
+    ("lsass",               "T1003.001","OS Credential Dumping: LSASS Memory",           "Credential Access"),
+    ("keylog",              "T1056.001","Input Capture: Keylogging",                     "Collection"),
+    ("screenshot",          "T1113",    "Screen Capture",                                "Collection"),
+    # — C2
+    ("beacon",              "T1071",    "Application Layer Protocol",                    "Command and Control"),
+    ("c2",                  "T1071",    "Application Layer Protocol",                    "Command and Control"),
+    ("cnc",                 "T1071",    "Application Layer Protocol",                    "Command and Control"),
+    ("dga",                 "T1568.002","Dynamic Resolution: Domain Generation Algorithms","Command and Control"),
+    ("dns tunnel",          "T1071.004","Application Layer Protocol: DNS",               "Command and Control"),
+    ("backdoor",            "T1059",    "Command and Scripting Interpreter",             "Execution"),
+    ("rat",                 "T1059",    "Command and Scripting Interpreter",             "Execution"),
+    # — Execution
+    ("powershell",          "T1059.001","Command and Scripting Interpreter: PowerShell", "Execution"),
+    ("shellcode",           "T1059",    "Command and Scripting Interpreter",             "Execution"),
+    ("exploit",             "T1203",    "Exploitation for Client Execution",             "Execution"),
+    ("download",            "T1105",    "Ingress Tool Transfer",                         "Command and Control"),
+    # — Discovery
+    ("enum",                "T1082",    "System Information Discovery",                  "Discovery"),
+    ("sysinfo",             "T1082",    "System Information Discovery",                  "Discovery"),
+    ("screenshot",          "T1113",    "Screen Capture",                                "Collection"),
+    ("network scan",        "T1046",    "Network Service Discovery",                     "Discovery"),
+    # — Exfiltration
+    ("exfil",               "T1041",    "Exfiltration Over C2 Channel",                  "Exfiltration"),
+    ("stealer",             "T1005",    "Data from Local System",                        "Collection"),
+    ("clipper",             "T1115",    "Clipboard Data",                                "Collection"),
+    ("ransomware",          "T1486",    "Data Encrypted for Impact",                     "Impact"),
+    ("ransom",              "T1486",    "Data Encrypted for Impact",                     "Impact"),
+    ("wiper",               "T1485",    "Data Destruction",                              "Impact"),
+    # — Malware families by capability
+    ("meterpreter",         "T1055",    "Process Injection",                             "Defense Evasion"),
+    ("cobaltstrike",        "T1055",    "Process Injection",                             "Defense Evasion"),
+    ("emotet",              "T1055",    "Process Injection",                             "Defense Evasion"),
+    ("trickbot",            "T1055",    "Process Injection",                             "Defense Evasion"),
+]
+
+
+
+def extract_mitre_techniques(
+    yara_matches: List[Dict[str, Any]],
+    flags: List[str],
+    pe_analysis: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Map YARA matches and behavioral signals to MITRE ATT&CK techniques.
+
+    Algorithm
+    ---------
+    1. For each YARA match, build a searchable string from rule_name + tags +
+       meta["description"].
+    2. Match that string against _MITRE_KEYWORD_MAP using case-insensitive
+       substring search.
+    3. Also map known behavioral flags (from ThreatScorer / TrustManager)
+       to ATT&CK techniques.
+    4. Deduplicate by technique_id (keep first encounter's context).
+    5. Return a structured dict with techniques grouped by tactic.
+
+    Returns
+    -------
+    {
+        "techniques": [
+            {
+                "id":          "T1055",
+                "name":        "Process Injection",
+                "tactic":      "Defense Evasion",
+                "confidence":  "Medium",
+                "source":      "yara:RAT_Meterpreter",
+            },
+            ...
+        ],
+        "technique_count":  int,
+        "tactic_summary":   {"Defense Evasion": 3, "Execution": 1, ...},
+        "top_tactics":      ["Defense Evasion", "Execution"],
+    }
+    """
+    seen_ids: Dict[str, Dict[str, Any]] = {}   # technique_id → entry
+
+    def _add(tech_id: str, name: str, tactic: str, source: str, confidence: str = "Medium") -> None:
+        if tech_id not in seen_ids:
+            seen_ids[tech_id] = {
+                "id":         tech_id,
+                "name":       name,
+                "tactic":     tactic,
+                "confidence": confidence,
+                "source":     source,
+            }
+
+    # ── 1. YARA matches ───────────────────────────────────────────────────────
+    for match in (yara_matches or []):
+        if not isinstance(match, dict):
+            continue
+        rule_name = (match.get("rule_name") or "").lower()
+        tags      = " ".join(match.get("tags") or []).lower()
+        meta      = match.get("meta") or {}
+        desc      = (meta.get("description") or "").lower()
+        severity  = (match.get("severity") or "medium").lower()
+
+        searchable = f"{rule_name} {tags} {desc}"
+        confidence = "High" if severity in ("high", "critical") else "Medium"
+        source     = f"yara:{match.get('rule_name', '?')}"
+
+        for kw, tid, tname, tactic in _MITRE_KEYWORD_MAP:
+            if kw in searchable:
+                _add(tid, tname, tactic, source, confidence)
+
+    # ── 2. Behavioral flags ───────────────────────────────────────────────────
+    flag_map: Dict[str, Tuple[str, str, str]] = {
+        "C2_ACTIVE":              ("T1071",     "Application Layer Protocol",              "Command and Control"),
+        "BEACONING_PATTERN":      ("T1071",     "Application Layer Protocol",              "Command and Control"),
+        "DGA_DETECTED":           ("T1568.002", "Dynamic Resolution: Domain Generation",   "Command and Control"),
+        "KNOWN_BAD_HASH":         ("T1027",     "Obfuscated Files or Information",         "Defense Evasion"),
+        "PROCESS_INJECTION":      ("T1055",     "Process Injection",                       "Defense Evasion"),
+        "CRITICAL_API":           ("T1055",     "Process Injection",                       "Defense Evasion"),
+        "DANGEROUS_API":          ("T1059",     "Command and Scripting Interpreter",       "Execution"),
+        "HIGH_ENTROPY_SECTIONS":  ("T1027.002", "Software Packing",                        "Defense Evasion"),
+        "PACKED_SUSPICION":       ("T1027.002", "Software Packing",                        "Defense Evasion"),
+        "OBFUSCATED_STRINGS":     ("T1027",     "Obfuscated Files or Information",         "Defense Evasion"),
+        "AUTOSTART":              ("T1547",     "Boot or Logon Autostart Execution",       "Persistence"),
+    }
+    for flag in (flags or []):
+        flag_upper = flag.upper()
+        for pattern, (tid, tname, tactic) in flag_map.items():
+            if pattern in flag_upper:
+                _add(tid, tname, tactic, f"flag:{flag}", "Medium")
+
+    # ── 3. PE-level indicators ────────────────────────────────────────────────
+    if isinstance(pe_analysis, dict):
+        # TLS callbacks
+        tls = pe_analysis.get("tls") or {}
+        if tls.get("present"):
+            _add("T1055.005", "Process Injection: Thread Local Storage",
+                 "Defense Evasion", "pe:tls_callbacks", "High")
+
+        # WX sections
+        sections = pe_analysis.get("sections") or []
+        for sec in sections:
+            if isinstance(sec, dict) and sec.get("is_wx"):
+                _add("T1027.002", "Obfuscated Files or Information: Software Packing",
+                     "Defense Evasion", f"pe:wx_section:{sec.get('name','?')}", "Medium")
+                break
+
+        # Overlay with high entropy
+        overlay = pe_analysis.get("overlay") or {}
+        if overlay.get("high_entropy"):
+            _add("T1027", "Obfuscated Files or Information",
+                 "Defense Evasion", "pe:high_entropy_overlay", "Medium")
+
+        # Export suspicious PDB
+        debug = pe_analysis.get("debug_info") or {}
+        if debug.get("suspicious_pdb"):
+            _add("T1027", "Obfuscated Files or Information",
+                 "Defense Evasion", f"pe:suspicious_pdb:{debug.get('pdb_filename','?')}", "Low")
+
+    # ── 4. Deduplicate and build output ───────────────────────────────────────
+    techniques = list(seen_ids.values())
+
+    # Tactic summary
+    tactic_counts: Dict[str, int] = {}
+    for t in techniques:
+        tac = t["tactic"]
+        tactic_counts[tac] = tactic_counts.get(tac, 0) + 1
+
+    top_tactics = sorted(tactic_counts, key=lambda k: tactic_counts[k], reverse=True)[:5]
+
+    return {
+        "techniques":      techniques,
+        "technique_count": len(techniques),
+        "tactic_summary":  tactic_counts,
+        "top_tactics":     top_tactics,
+    }

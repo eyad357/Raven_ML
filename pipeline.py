@@ -41,16 +41,25 @@ import json
 import logging
 import os
 import sys
+from typing import Dict, List
 
 from data_cleaning import DataCleaner
 from file_analyzer import FileAnalyzer
 from hash_calculator import HashCalculator
 from ioc_extractor import IOCExtractor
 from logger import setup_logger
-from output_formatter import OutputFormatter
+from output_formatter import OutputFormatter, extract_mitre_techniques
 from pe_parser import PEParser
 from string_extractor import StringExtractor
 from threat_scorer import build_default_scorer
+
+# Pre-build the threat scorer at import time (loads weight/reputation DBs once
+# per process rather than on every pipeline invocation).
+try:
+    _THREAT_SCORER = build_default_scorer()
+except Exception as _scorer_exc:
+    logger.error("Failed to build threat scorer at startup: %s", _scorer_exc)
+    _THREAT_SCORER = None
 from trust_manager import TrustManager
 from yara_scanner import YaraScanner
 
@@ -201,7 +210,8 @@ class MalwareAnalysisPipeline:
             "string_analysis":  cleaned.get("string_analysis",  string_analysis),
             "yara_matches":     yara_matches,
         }
-        raw_intel = build_default_scorer().score(
+        scorer = _THREAT_SCORER or build_default_scorer()
+        raw_intel = scorer.score(
             file_info     = file_info,
             pe_analysis   = pe_analysis,
             iocs          = iocs_for_scoring,
@@ -217,6 +227,21 @@ class MalwareAnalysisPipeline:
             domains_detailed = cleaned.get("domains_detailed", []),
             apis             = apis,
         )
+
+        # ── Stage 10b: MITRE ATT&CK mapping ──────────────────────────────────
+        try:
+            mitre = extract_mitre_techniques(
+                yara_matches = yara_matches,
+                flags        = result["threat_intel"].get("flags", []),
+                pe_analysis  = pe_analysis,
+            )
+            result["mitre_attack"] = mitre
+        except Exception as exc:
+            logger.warning("MITRE mapping failed: %s", exc)
+            result["mitre_attack"] = {
+                "techniques": [], "technique_count": 0,
+                "tactic_summary": {}, "top_tactics": [],
+            }
 
         # ── Stage 11: Persist report ──────────────────────────────────────────
         self._stage("save_report", lambda: self._save_result(result))
@@ -295,15 +320,22 @@ class MalwareAnalysisPipeline:
                 "obfuscated_ratio":  0.0,
                 "likely_obfuscated": False,
             }
+        # v4.0: Extract Base64 candidates for embedded payload detection
+        base64_candidates: List[Dict] = []
+        try:
+            base64_candidates = extractor.extract_base64_candidates(strings)
+        except Exception as exc:
+            logger.debug("Base64 candidate extraction skipped: %s", exc)
+
         safe_analysis = {
-            "total":             analysis.get("total",             len(strings)),
-            "obfuscated_ratio":  analysis.get("obfuscated_ratio",  0.0),
-            "likely_obfuscated": bool(analysis.get("likely_obfuscated", False)),
-            # Additive field (production hardening phase 1) — does not
-            # replace or rename any existing key. True when extraction hit
-            # the _MAX_STRINGS cap (see string_extractor.py); the file may
-            # contain more distinct strings than were returned.
-            "truncated":         truncated,
+            "total":              analysis.get("total",             len(strings)),
+            "obfuscated_ratio":   analysis.get("obfuscated_ratio",  0.0),
+            "likely_obfuscated":  bool(analysis.get("likely_obfuscated", False)),
+            # Phase 1: truncation flag
+            "truncated":          truncated,
+            # v4.0: Base64 candidate detection
+            "base64_candidates":  base64_candidates,
+            "has_embedded_pe":    any(c.get("has_mz") for c in base64_candidates),
         }
         return strings, safe_analysis
 

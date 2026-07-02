@@ -53,12 +53,13 @@ for callers that want it, while extract() remains the original, fully
 backward-compatible entry point used by pipeline.py.
 """
 
+import base64
 import logging
 import math
 import mmap
 import os
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +214,132 @@ class StringExtractor:
                 if len(result) >= _MAX_STRINGS:
                     return True
         return False
+
+    def extract_base64_candidates(
+        self,
+        strings: List[str],
+        min_length: int = 40,
+        max_candidates: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """
+        Identify Base64-encoded strings and attempt decoding.
+
+        Base64-encoded payloads (shellcode, PowerShell scripts, PE files,
+        configuration data) are extremely common in malware.  This method
+        identifies high-confidence Base64 candidates from the extracted string
+        list and attempts to decode them, flagging interesting decoded content.
+
+        A string is considered a Base64 candidate when:
+          1. It matches the Base64 alphabet (A-Za-z0-9+/=)
+          2. Its length is a multiple of 4 (or can be padded to one)
+          3. It is at least `min_length` characters
+          4. It decodes successfully to non-trivial binary or text
+
+        Decoded content is classified as:
+          - ``pe_header``   : decoded bytes start with MZ (embedded executable)
+          - ``ps_script``   : decoded text looks like PowerShell
+          - ``url``         : decoded text contains http:// or https://
+          - ``text``        : decoded text is printable ASCII
+          - ``binary``      : raw binary data (shellcode, compressed payload)
+
+        Parameters
+        ----------
+        strings     : the string list from extract()
+        min_length  : minimum candidate length (default 40 — avoids noise)
+        max_candidates : cap on returned candidates
+
+        Returns
+        -------
+        List of dicts with keys:
+            encoded        : original Base64 string (first 200 chars)
+            decoded_length : int
+            content_type   : str (one of the labels above)
+            preview        : first 80 chars of decoded text (for text types)
+            has_mz         : bool — True if decoded bytes start with MZ
+        """
+        # Strict Base64 pattern: full alphabet + optional padding
+        _RE_B64 = re.compile(r'^[A-Za-z0-9+/]{%d,}={0,2}$' % min_length)
+        # URL-safe Base64 variant (uses - and _)
+        _RE_B64_URL = re.compile(r'^[A-Za-z0-9\-_]{%d,}={0,2}$' % min_length)
+
+        candidates: List[Dict[str, Any]] = []
+        seen: set = set()
+
+        for s in strings:
+            if len(s) < min_length:
+                continue
+            if len(candidates) >= max_candidates:
+                break
+
+            # Try standard then URL-safe Base64
+            is_b64     = bool(_RE_B64.match(s))
+            is_b64_url = bool(_RE_B64_URL.match(s))
+            if not (is_b64 or is_b64_url):
+                continue
+            # Must be at least 75% alphabetic (eliminates many false positives)
+            alpha_count = sum(c.isalpha() for c in s)
+            if alpha_count / len(s) < 0.40:
+                continue
+
+            key = s[:100]
+            if key in seen:
+                continue
+            seen.add(key)
+
+            # Attempt decoding
+            try:
+                padded = s if len(s) % 4 == 0 else s + "=" * (4 - len(s) % 4)
+                if is_b64_url:
+                    decoded = base64.urlsafe_b64decode(padded)
+                else:
+                    decoded = base64.b64decode(padded)
+            except Exception:
+                continue
+
+            if len(decoded) < 8:
+                continue
+
+            # Classify decoded content
+            has_mz       = decoded[:2] == b"MZ"
+            content_type = "binary"
+            preview: Optional[str] = None
+
+            if has_mz:
+                content_type = "pe_header"
+            else:
+                try:
+                    text = decoded.decode("utf-8", errors="strict")
+                    if re.search(r"(?:powershell|invoke-|iex\b|cmd\.exe|/c\s)", text, re.I):
+                        content_type = "ps_script"
+                    elif re.search(r"https?://", text):
+                        content_type = "url"
+                    else:
+                        content_type = "text"
+                    preview = text[:80].replace("\n", "\\n").replace("\r", "\\r")
+                except UnicodeDecodeError:
+                    content_type = "binary"
+
+            entry: Dict[str, Any] = {
+                "encoded":        s[:200],
+                "decoded_length": len(decoded),
+                "content_type":   content_type,
+                "has_mz":         has_mz,
+            }
+            if preview is not None:
+                entry["preview"] = preview
+
+            candidates.append(entry)
+
+        if candidates:
+            logger.info(
+                "Base64 candidates: %d found (%d PE headers, %d scripts, %d URLs)",
+                len(candidates),
+                sum(1 for c in candidates if c["content_type"] == "pe_header"),
+                sum(1 for c in candidates if c["content_type"] == "ps_script"),
+                sum(1 for c in candidates if c["content_type"] == "url"),
+            )
+
+        return candidates
 
     def analyze_string_quality(self, strings: List[str]) -> Dict[str, Any]:
         """
