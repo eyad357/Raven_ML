@@ -123,6 +123,20 @@ _INSTALLER_SIGNATURES: Dict[bytes, str] = {
     b"self-extract":            "Self-Extracting Archive",
 }
 
+# PyInstaller's bootloader archive cookie (used by PyInstaller itself, and
+# by extraction tools like pyinstxtractor, to locate the appended CArchive).
+# Deliberately tracked SEPARATELY from _INSTALLER_SIGNATURES: unlike NSIS/
+# InnoSetup/WiX/InstallShield/7-Zip SFX (which are used almost exclusively
+# to package legitimate software — using them offers a malware author no
+# obfuscation benefit), PyInstaller is used roughly as often to bundle
+# Python-based malware (stealers, RATs) as it is legitimate tools. It is
+# real, useful, evidence-based information — but only for explaining WHY
+# a file legitimately has a large high-entropy overlay (the appended
+# compressed archive), never as a basis for broader trust. See
+# threat_scorer.py's use of `bundler_type` vs `installer_type` for the
+# resulting scoring distinction.
+_PYINSTALLER_COOKIE = b"MEI\x0c\x0b\x0a\x0b\x0e"
+
 # Sentinel used by FileAnalyzer._get_magic() to distinguish "not yet read"
 # from "read but returned None (I/O error)".
 _MAGIC_UNSET = object()
@@ -162,6 +176,7 @@ class FileAnalyzer:
             "is_pe":             self._is_pe(),
             "pe_validation":     self._validate_pe_structure(),
             "installer_type":    self._detect_installer_type(),
+            "bundler_type":      self._detect_bundler_type(),
             "embedded_pe":       self._detect_embedded_pe(),
         }
 
@@ -182,6 +197,30 @@ class FileAnalyzer:
             for sig, name in _INSTALLER_SIGNATURES.items():
                 if sig in sample:
                     return name
+        except OSError:
+            pass
+        return None
+
+    def _detect_bundler_type(self) -> Optional[str]:
+        """
+        Detect PyInstaller-bundled executables via the bootloader's archive
+        cookie (`MEI\\x0c\\x0b\\x0a\\x0b\\x0e`), which PyInstaller appends
+        near the end of the file to locate the embedded CArchive.
+
+        Kept deliberately separate from `_detect_installer_type()` — see
+        the `_PYINSTALLER_COOKIE` comment above for why this must not be
+        treated as installer-grade trust evidence.
+
+        Only scans the final 1MB (the cookie is always near the end) to
+        keep this cheap on large bundles.
+        """
+        try:
+            size = os.path.getsize(self.file_path)
+            with open(self.file_path, "rb") as fh:
+                fh.seek(max(0, size - 1_048_576))
+                tail = fh.read()
+            if _PYINSTALLER_COOKIE in tail:
+                return "PyInstaller"
         except OSError:
             pass
         return None

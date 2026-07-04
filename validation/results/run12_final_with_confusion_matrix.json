@@ -1,0 +1,1314 @@
+{
+  "n_cases": 64,
+  "n_clean": 35,
+  "n_malicious": 29,
+  "true_positives": 27,
+  "true_negatives": 30,
+  "false_positives": 5,
+  "false_negatives": 2,
+  "accuracy": 0.8906,
+  "precision": 0.8438,
+  "recall": 0.931,
+  "f1_score": 0.8852,
+  "false_positive_rate": 0.1429,
+  "false_negative_rate": 0.069,
+  "specificity": 0.8571,
+  "detection_rate": 0.931,
+  "confusion_matrix": {
+    "true_positive": 27,
+    "true_negative": 30,
+    "false_positive": 5,
+    "false_negative": 2
+  },
+  "classification_distribution": {
+    "BENIGN / LOW RISK": 32,
+    "SUSPICIOUS": 7,
+    "MALICIOUS": 25
+  },
+  "average_confidence": 0.4778,
+  "confidence_stddev": 0.3433,
+  "false_positive_cases": [
+    {
+      "case_id": "clean_19_generic_sfx_no_framework_flag",
+      "category": "compressed_installer_edge",
+      "true_label": "clean",
+      "raw_score": 69,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 69,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "clean_24_pyinstaller_bundle",
+      "category": "pyinstaller_exe",
+      "true_label": "clean",
+      "raw_score": 51,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 51,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.62,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "vendor_05_nvidia_driver_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 63,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 63,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.739,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HEAVILY_PACKED",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "vendor_08_docker_desktop_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 69,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 69,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "vendor_09_virtualbox_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 63,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 63,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.739,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HEAVILY_PACKED",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    }
+  ],
+  "false_negative_cases": [
+    {
+      "case_id": "mal_03_downloader_low_imports",
+      "category": "downloader",
+      "true_label": "malicious",
+      "raw_score": 17,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 17,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": false,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "LOW_IMPORT_COUNT",
+        "ELEVATED_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "mal_15_lolbin_encoded_powershell_dropper",
+      "category": "lolbin_powershell",
+      "true_label": "malicious",
+      "raw_score": 34,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 34,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": false,
+      "confidence": 0.418,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "POWERSHELL_ENCODED_COMMAND"
+      ]
+    }
+  ],
+  "all_rows": [
+    {
+      "case_id": "clean_01_ms_signed_util",
+      "category": "signed_microsoft_tool",
+      "true_label": "clean",
+      "raw_score": 0,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": []
+    },
+    {
+      "case_id": "clean_02_vscode_nsis_installer",
+      "category": "unsigned_nsis_installer",
+      "true_label": "clean",
+      "raw_score": 10,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 10,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "HIGH_ENTROPY_SECTIONS"
+      ]
+    },
+    {
+      "case_id": "clean_03_chrome_signed_installer",
+      "category": "signed_installer",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_04_firefox_signed_installer",
+      "category": "signed_installer",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_05_7zip_upx_portable",
+      "category": "upx_packed_legit_tool",
+      "true_label": "clean",
+      "raw_score": 78,
+      "raw_classification": "MALICIOUS",
+      "final_score": 20,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "PACKER_SECTION_NAMES",
+        "CHAIN_EVASION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "clean_06_git_innosetup_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "clean_07_nodejs_msi_signed",
+      "category": "signed_msi",
+      "true_label": "clean",
+      "raw_score": 0,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": []
+    },
+    {
+      "case_id": "clean_08_python_nsis_unsigned",
+      "category": "filename_trusted_installer",
+      "true_label": "clean",
+      "raw_score": 3,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HEAVILY_PACKED"
+      ]
+    },
+    {
+      "case_id": "clean_09_java_signed_installer",
+      "category": "signed_installer",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_10_notepadpp_unsigned_portable",
+      "category": "unsigned_portable_tool",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 5,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_11_vlc_innosetup_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "clean_12_adobe_reader_msi_signed",
+      "category": "signed_msi",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_13_sqlite_signed_dll",
+      "category": "signed_library",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_14_wireshark_npcap_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 5,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "clean_15_sysinternals_small_signed",
+      "category": "signed_microsoft_tool",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_SINGLE"
+      ]
+    },
+    {
+      "case_id": "clean_16_windows_system_path_signed",
+      "category": "system_process",
+      "true_label": "clean",
+      "raw_score": 0,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": []
+    },
+    {
+      "case_id": "clean_17_enterprise_signed_deployment",
+      "category": "signed_enterprise",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_18_cmake_filename_trusted_unsigned",
+      "category": "filename_trusted",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.3,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": []
+    },
+    {
+      "case_id": "clean_19_generic_sfx_no_framework_flag",
+      "category": "compressed_installer_edge",
+      "true_label": "clean",
+      "raw_score": 69,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 69,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "clean_20_mingw_upx_filename_trusted",
+      "category": "upx_packed_legit_tool",
+      "true_label": "clean",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 24,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "FILENAME_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "PACKER_SECTION_NAMES",
+        "CHAIN_EVASION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "clean_21_electron_app_unsigned",
+      "category": "electron_app",
+      "true_label": "clean",
+      "raw_score": 10,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 10,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HIGH_ENTROPY_SECTIONS"
+      ]
+    },
+    {
+      "case_id": "clean_22_go_binary_static_cli",
+      "category": "go_binary",
+      "true_label": "clean",
+      "raw_score": 10,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 10,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "ELEVATED_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "clean_23_rust_binary_static_cli",
+      "category": "rust_binary",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 5,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_24_pyinstaller_bundle",
+      "category": "pyinstaller_exe",
+      "true_label": "clean",
+      "raw_score": 51,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 51,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.62,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "clean_25_wix_msi_bootstrapper",
+      "category": "wix_installer",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 4,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "FRAMEWORK_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "clean_26_7zip_sfx_installer",
+      "category": "sevenzip_sfx",
+      "true_label": "clean",
+      "raw_score": 34,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 24,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.284,
+      "trust_tier": "FRAMEWORK_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "mal_01_rat_injection_c2",
+      "category": "rat",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "MULTI_SIGNAL_CONVERGENCE",
+        "DANGEROUS_API_MULTI",
+        "HEAVILY_PACKED",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "HIGH_ENTROPY_SECTIONS",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_02_stealer_browser_data_exfil",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "DGA_DETECTED",
+        "C2_POSSIBLE",
+        "HIGH_ENTROPY_SECTIONS",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "mal_03_downloader_low_imports",
+      "category": "downloader",
+      "true_label": "malicious",
+      "raw_score": 17,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 17,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": false,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "LOW_IMPORT_COUNT",
+        "ELEVATED_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "mal_04_loader_packed_injection",
+      "category": "loader",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "CRITICAL_API",
+        "DANGEROUS_API_MULTI",
+        "VERY_HIGH_ENTROPY",
+        "HIGH_ENTROPY_SECTIONS",
+        "CHAIN_INJECTION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_05_backdoor_persistence_beacon",
+      "category": "backdoor",
+      "true_label": "malicious",
+      "raw_score": 86,
+      "raw_classification": "MALICIOUS",
+      "final_score": 86,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "MULTI_SIGNAL_CONVERGENCE",
+        "DANGEROUS_API_HOUSEKEEPING",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "C2_POSSIBLE",
+        "MODERATE_NETWORK"
+      ]
+    },
+    {
+      "case_id": "mal_06_dropper_embedded_pe_polyglot",
+      "category": "dropper",
+      "true_label": "malicious",
+      "raw_score": 81,
+      "raw_classification": "MALICIOUS",
+      "final_score": 81,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.72,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "ELEVATED_ENTROPY",
+        "OBFUSCATED_STRINGS",
+        "EMBEDDED_PE_DROPPER"
+      ]
+    },
+    {
+      "case_id": "mal_07_packed_malware_upx_multi_signal",
+      "category": "packed_malware",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "MULTI_SIGNAL_CONVERGENCE",
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "C2_POSSIBLE",
+        "PACKER_SECTION_NAMES",
+        "HIGH_ENTROPY_SECTIONS",
+        "OBFUSCATED_STRINGS",
+        "CHAIN_EVASION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_08_fileless_powershell_loader",
+      "category": "fileless_loader",
+      "true_label": "malicious",
+      "raw_score": 89,
+      "raw_classification": "MALICIOUS",
+      "final_score": 89,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.72,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DGA_DETECTED",
+        "C2_POSSIBLE",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "mal_09_powershell_downloader_cradle",
+      "category": "powershell_loader",
+      "true_label": "malicious",
+      "raw_score": 68,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 68,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.72,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DGA_DETECTED",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "mal_10_banker_injection_dga",
+      "category": "banker",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "MULTI_SIGNAL_CONVERGENCE",
+        "CRITICAL_API",
+        "DANGEROUS_API_MULTI",
+        "HEAVILY_PACKED",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "CHAIN_INJECTION_CHAIN",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_11_ransomware_mass_file_ops",
+      "category": "ransomware",
+      "true_label": "malicious",
+      "raw_score": 91,
+      "raw_classification": "MALICIOUS",
+      "final_score": 91,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "YARA_SINGLE_MATCH"
+      ]
+    },
+    {
+      "case_id": "mal_12_commodity_multi_signal",
+      "category": "commodity_malware",
+      "true_label": "malicious",
+      "raw_score": 100,
+      "raw_classification": "MALICIOUS",
+      "final_score": 100,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MIXED",
+        "HEAVILY_PACKED",
+        "HIGH_ENTROPY_SECTIONS",
+        "OBFUSCATED_STRINGS",
+        "YARA_SINGLE_MATCH",
+        "YARA_NETWORK_CORRELATION"
+      ]
+    },
+    {
+      "case_id": "mal_13_apt_multi_stage_convergence",
+      "category": "apt_style",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "MULTI_SIGNAL_CONVERGENCE",
+        "CRITICAL_API",
+        "DANGEROUS_API_MULTI",
+        "VERY_HIGH_ENTROPY",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "CHAIN_INJECTION_CHAIN",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_14_dropper_upx_embedded_pe",
+      "category": "dropper",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "OBFUSCATED_STRINGS",
+        "EMBEDDED_PE_DROPPER"
+      ]
+    },
+    {
+      "case_id": "mal_15_lolbin_encoded_powershell_dropper",
+      "category": "lolbin_powershell",
+      "true_label": "malicious",
+      "raw_score": 34,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 34,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": false,
+      "confidence": 0.418,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "POWERSHELL_ENCODED_COMMAND"
+      ]
+    },
+    {
+      "case_id": "mal_16_reflective_dll_loader",
+      "category": "reflective_loader",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "CRITICAL_API",
+        "DANGEROUS_API_MULTI",
+        "HEAVILY_PACKED",
+        "CHAIN_INJECTION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "mal_17_shellcode_stager",
+      "category": "shellcode_loader",
+      "true_label": "malicious",
+      "raw_score": 95,
+      "raw_classification": "MALICIOUS",
+      "final_score": 95,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "LOW_IMPORT_COUNT",
+        "VERY_HIGH_ENTROPY",
+        "HIGH_ENTROPY_SECTIONS"
+      ]
+    },
+    {
+      "case_id": "vendor_01_edge_signed_installer",
+      "category": "signed_installer",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "vendor_02_zoom_unsigned_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 10,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 10,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "ELEVATED_ENTROPY"
+      ]
+    },
+    {
+      "case_id": "vendor_03_office_click_to_run_bootstrapper",
+      "category": "signed_bootstrapper",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 0,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "CERT_TRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "vendor_04_visual_studio_bootstrapper",
+      "category": "signed_bootstrapper",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "vendor_05_nvidia_driver_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 63,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 63,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.739,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HEAVILY_PACKED",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "vendor_06_intel_driver_installer",
+      "category": "signed_installer",
+      "true_label": "clean",
+      "raw_score": 1,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 1,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "vendor_07_adobe_creative_cloud_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 5,
+      "raw_classification": "BENIGN / LOW RISK",
+      "final_score": 5,
+      "final_classification": "BENIGN / LOW RISK",
+      "predicted_label": "clean",
+      "correct": true,
+      "confidence": 0.1,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING"
+      ]
+    },
+    {
+      "case_id": "vendor_08_docker_desktop_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 69,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 69,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "VERY_HIGH_ENTROPY",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "vendor_09_virtualbox_installer",
+      "category": "unsigned_installer",
+      "true_label": "clean",
+      "raw_score": 63,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 63,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": false,
+      "confidence": 0.739,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "HEAVILY_PACKED",
+        "UNEXPLAINED_HIGH_ENTROPY_OVERLAY"
+      ]
+    },
+    {
+      "case_id": "family_01_redline_stealer",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 94,
+      "raw_classification": "MALICIOUS",
+      "final_score": 94,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_HOUSEKEEPING",
+        "CREDENTIAL_THEFT_PATTERN",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_02_lumma_stealer",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.72,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "CREDENTIAL_THEFT_PATTERN",
+        "VERY_HIGH_ENTROPY",
+        "DGA_DETECTED",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_03_asyncrat",
+      "category": "rat",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "family_04_agenttesla",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 89,
+      "raw_classification": "MALICIOUS",
+      "final_score": 89,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "CREDENTIAL_THEFT_PATTERN",
+        "ELEVATED_ENTROPY",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_05_remcos_rat",
+      "category": "rat",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "CRITICAL_API",
+        "DANGEROUS_API_HOUSEKEEPING",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "CHAIN_INJECTION_CHAIN",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "family_06_azorult",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 46,
+      "raw_classification": "SUSPICIOUS",
+      "final_score": 46,
+      "final_classification": "SUSPICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.421,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "CREDENTIAL_THEFT_PATTERN",
+        "ELEVATED_ENTROPY",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_07_lokibot",
+      "category": "stealer",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.72,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "CREDENTIAL_THEFT_PATTERN",
+        "HEAVILY_PACKED",
+        "DGA_DETECTED",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_08_qakbot",
+      "category": "banker",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "INJECTION_CHAIN_DETECTED",
+        "MULTI_SIGNAL_CONVERGENCE",
+        "CRITICAL_API",
+        "DANGEROUS_API_MULTI",
+        "HEAVILY_PACKED",
+        "DGA_DETECTED",
+        "C2_POSSIBLE",
+        "CHAIN_INJECTION_CHAIN"
+      ]
+    },
+    {
+      "case_id": "family_09_emotet_loader",
+      "category": "downloader",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.9,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "C2_ACTIVE",
+        "CHAIN_LATERAL_MOVEMENT_CHAIN"
+      ]
+    },
+    {
+      "case_id": "family_10_njrat",
+      "category": "rat",
+      "true_label": "malicious",
+      "raw_score": 95,
+      "raw_classification": "MALICIOUS",
+      "final_score": 95,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "ELEVATED_ENTROPY",
+        "DGA_DETECTED",
+        "C2_POSSIBLE"
+      ]
+    },
+    {
+      "case_id": "family_11_darkgate_loader",
+      "category": "loader",
+      "true_label": "malicious",
+      "raw_score": 97,
+      "raw_classification": "MALICIOUS",
+      "final_score": 97,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.78,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "HEAVILY_PACKED",
+        "DGA_DETECTED",
+        "HIGH_ENTROPY_SECTIONS",
+        "OBFUSCATED_STRINGS"
+      ]
+    },
+    {
+      "case_id": "family_12_signed_supply_chain_compromise",
+      "category": "supply_chain_compromise",
+      "true_label": "malicious",
+      "raw_score": 84,
+      "raw_classification": "MALICIOUS",
+      "final_score": 84,
+      "final_classification": "MALICIOUS",
+      "predicted_label": "malicious",
+      "correct": true,
+      "confidence": 0.84,
+      "trust_tier": "UNTRUSTED",
+      "flags": [
+        "DANGEROUS_API_MULTI",
+        "ELEVATED_ENTROPY",
+        "YARA_SINGLE_MATCH"
+      ]
+    }
+  ]
+}

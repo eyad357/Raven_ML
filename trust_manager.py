@@ -61,16 +61,25 @@ class TrustTier(Enum):
     FILENAME_TRUSTED  = 2
     CLOUD_CLEAN       = 3
     INSTALLER_PROFILE = 4
-    UNTRUSTED         = 5
+    FRAMEWORK_TRUSTED = 5   # v10.0 NEW — see below
+    UNTRUSTED         = 6
 
 
 # v7.0: INSTALLER_PROFILE cap lowered 45 → 35 (keeps verdict at "Safe")
+# v10.0: FRAMEWORK_TRUSTED added — a weaker, evidence-based sibling of
+# INSTALLER_PROFILE for the common case where a file has NO captured
+# network traffic at all (pure static analysis), so INSTALLER_PROFILE's
+# network-diversity requirement can never be satisfied. It is deliberately
+# capped higher (i.e. trusted less) than INSTALLER_PROFILE because it is
+# based on a single structural fingerprint rather than corroborated
+# network behaviour.
 _TIER_CAPS: Dict[TrustTier, int] = {
     TrustTier.DEFINITIVE_GOOD:    0,
     TrustTier.CERT_TRUSTED:      15,
     TrustTier.FILENAME_TRUSTED:  25,
     TrustTier.CLOUD_CLEAN:       30,
     TrustTier.INSTALLER_PROFILE: 35,
+    TrustTier.FRAMEWORK_TRUSTED: 40,
     TrustTier.UNTRUSTED:        100,
 }
 
@@ -80,6 +89,7 @@ _TIER_DAMPENING: Dict[TrustTier, float] = {
     TrustTier.FILENAME_TRUSTED:  0.25,
     TrustTier.CLOUD_CLEAN:       0.30,
     TrustTier.INSTALLER_PROFILE: 0.60,
+    TrustTier.FRAMEWORK_TRUSTED: 0.70,
     TrustTier.UNTRUSTED:         1.00,
 }
 
@@ -596,6 +606,8 @@ class TrustEvaluator:
         critical_api_count: int,
         yara_count:         int,
         existing_flags:     List[str],
+        installer_framework: Optional[str] = None,
+        has_embedded_pe:     bool = False,
     ) -> TrustDecision:
         audit:      List[str] = []
         suppressed: List[str] = []
@@ -682,6 +694,37 @@ class TrustEvaluator:
                 f"suspicion={network_profile.suspicion_score:.3f}"
             )
             audit.append(f"tier4:{reason}")
+            suppressed = _compute_suppressed_flags(
+                existing_flags, network_profile, cls._SENSITIVE_FLAGS_FOR_TRUSTED)
+            suppressed = [f for f in suppressed if f not in cls._HARD_FLAGS]
+            return TrustDecision(
+                tier=tier, score_cap=_TIER_CAPS[tier],
+                dampening=_TIER_DAMPENING[tier], reason=reason,
+                suppressed_flags=tuple(suppressed), audit_trail=tuple(audit),
+                network=network_profile,
+            )
+
+        # v10.0: FRAMEWORK_TRUSTED — covers the common case where the file
+        # has no captured network traffic at all (so INSTALLER_PROFILE's
+        # network-diversity test can never fire), but the file itself
+        # carries a genuine installer-framework structural fingerprint
+        # (NSIS/InnoSetup/MSI/InstallShield/...). Deliberately conservative:
+        # requires a plausible installer size, a structurally valid PE,
+        # no embedded-PE/polyglot indicator, and very low dangerous-API /
+        # YARA counts. This alone never overrides a hard rule (those are
+        # gated earlier) and is capped well above DEFINITIVE_GOOD/CERT_TRUSTED.
+        if (installer_framework
+                and pe_ok
+                and not has_embedded_pe
+                and file_size >= 150_000
+                and dangerous_api_count <= 2
+                and yara_count == 0):
+            tier   = TrustTier.FRAMEWORK_TRUSTED
+            reason = (
+                f"installer_framework_header:{installer_framework}, "
+                f"size={file_size // 1024}KB"
+            )
+            audit.append(f"tier4b:{reason}")
             suppressed = _compute_suppressed_flags(
                 existing_flags, network_profile, cls._SENSITIVE_FLAGS_FOR_TRUSTED)
             suppressed = [f for f in suppressed if f not in cls._HARD_FLAGS]
@@ -1110,6 +1153,12 @@ class TrustManager:
         yara_count     = len(ctx.get("yara", {}).get("matches", []))
         existing_flags = list(raw_score_result.get("flags", []))
 
+        # v10.0: evidence-based installer-framework fingerprint and
+        # polyglot/embedded-PE indicator, computed upstream by
+        # file_analyzer.py but previously unused by TrustManager.
+        installer_framework = file_info.get("installer_type") or None
+        has_embedded_pe = bool((file_info.get("embedded_pe") or {}).get("found", False))
+
         decision = self._evaluator.evaluate(
             sha256              = sha256,
             file_name           = file_name,
@@ -1127,6 +1176,8 @@ class TrustManager:
             critical_api_count  = critical_api_count,
             yara_count          = yara_count,
             existing_flags      = existing_flags,
+            installer_framework = installer_framework,
+            has_embedded_pe     = has_embedded_pe,
         )
 
         adjusted = self._adjuster.adjust(raw_score_result, decision)
