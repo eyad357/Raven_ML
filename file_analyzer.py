@@ -62,21 +62,80 @@ logger = logging.getLogger(__name__)
 
 
 # Known magic-byte signatures → human-readable labels
+# v4.0: Expanded from 12 to 32 formats, covering all major executable,
+# archive, document, and data types encountered in malware analysis.
 _MAGIC_MAP: Dict[str, str] = {
-    "4D5A":     "PE Executable (MZ)",
-    "504B0304": "ZIP Archive",
-    "25504446": "PDF Document",
-    "7F454C46": "ELF Executable",
-    "FEEDFACE": "Mach-O 32-bit",
-    "FEEDFACF": "Mach-O 64-bit",
-    "D0CF11E0": "MS Office (OLE)",
-    "52617221": "RAR Archive",
-    "1F8B0800": "GZIP Archive",
-    "377ABCAF": "7-Zip Archive",
-    "FD377A58": "XZ Archive",
-    "425A6839": "BZip2 Archive",
-    "CAFEBABE": "Java Class / Mach-O Universal",
+    # Executables and code
+    "4D5A":         "PE Executable (MZ)",
+    "7F454C46":     "ELF Executable",
+    "FEEDFACE":     "Mach-O 32-bit (little-endian)",
+    "CEFAEDFE":     "Mach-O 32-bit (big-endian)",
+    "FEEDFACF":     "Mach-O 64-bit (little-endian)",
+    "CFFAEDFE":     "Mach-O 64-bit (big-endian)",
+    "CAFEBABE":     "Java Class / Mach-O Universal Binary",
+    "4D534346":     "Microsoft Cabinet (CAB)",
+
+    # Archives and compression
+    "504B0304":     "ZIP Archive / Office Open XML / JAR / APK",
+    "504B0506":     "ZIP Archive (empty)",
+    "504B0708":     "ZIP Archive (spanned)",
+    "52617221":     "RAR Archive v1.5+",
+    "526172211A07": "RAR Archive v5.0+",
+    "1F8B08":       "GZIP Archive",
+    "377ABCAF":     "7-Zip Archive",
+    "FD377A58":     "XZ Archive",
+    "425A6839":     "BZip2 Archive",
+    "1F9D":         "Compress (LZW)",
+    "28B52FFD":     "Zstandard (ZST)",
+    "04224D18":     "LZ4 Frame",
+
+    # Documents and Office
+    "25504446":     "PDF Document",
+    "D0CF11E0":     "MS Office OLE2 (DOC/XLS/PPT/MSI)",
+    "504B":         "Office Open XML (DOCX/XLSX/PPTX)",
+
+    # Images (sometimes used as steganography carriers)
+    "89504E47":     "PNG Image",
+    "FFD8FF":       "JPEG Image",
+    "47494638":     "GIF Image",
+    "424D":         "BMP Image",
+    "49492A00":     "TIFF Image (little-endian)",
+    "4D4D002A":     "TIFF Image (big-endian)",
+
+    # Databases and data
+    "53514C6974":   "SQLite Database",
+    "1A45DFA3":     "Matroska / WebM",
+
+    # Scripts (identified by shebang or declaration)
+    "23212F62696E": "Unix Shell Script (#!/bin)",
+    "23212F757372": "Unix Script (#!/usr)",
+    "4D5A90":       "PE Executable (MZ stub optimized)",
 }
+
+# Installer / packer signatures — checked after the main map
+# (require more bytes to distinguish from ZIP / PE)
+_INSTALLER_SIGNATURES: Dict[bytes, str] = {
+    b"NSIS":                    "NSIS Installer",
+    b"Inno Setup":              "InnoSetup Installer",
+    b"InstallShield":           "InstallShield Installer",
+    b"WiX":                     "WiX Installer",
+    b"7-Zip Self-Extracting":   "7-Zip SFX",
+    b"self-extract":            "Self-Extracting Archive",
+}
+
+# PyInstaller's bootloader archive cookie (used by PyInstaller itself, and
+# by extraction tools like pyinstxtractor, to locate the appended CArchive).
+# Deliberately tracked SEPARATELY from _INSTALLER_SIGNATURES: unlike NSIS/
+# InnoSetup/WiX/InstallShield/7-Zip SFX (which are used almost exclusively
+# to package legitimate software — using them offers a malware author no
+# obfuscation benefit), PyInstaller is used roughly as often to bundle
+# Python-based malware (stealers, RATs) as it is legitimate tools. It is
+# real, useful, evidence-based information — but only for explaining WHY
+# a file legitimately has a large high-entropy overlay (the appended
+# compressed archive), never as a basis for broader trust. See
+# threat_scorer.py's use of `bundler_type` vs `installer_type` for the
+# resulting scoring distinction.
+_PYINSTALLER_COOKIE = b"MEI\x0c\x0b\x0a\x0b\x0e"
 
 # Sentinel used by FileAnalyzer._get_magic() to distinguish "not yet read"
 # from "read but returned None (I/O error)".
@@ -108,15 +167,120 @@ class FileAnalyzer:
         # Read magic once; _get_file_type() and _is_pe() reuse the cache.
         magic = self._get_magic()
         return {
-            "name":          os.path.basename(self.file_path),
-            "path":          self.file_path,
-            "size":          self._get_size(),
-            "magic":         magic,
-            "file_type":     self._get_file_type(),
-            "entropy":       self._get_file_entropy(),
-            "is_pe":         self._is_pe(),
-            "pe_validation": self._validate_pe_structure(),
+            "name":              os.path.basename(self.file_path),
+            "path":              self.file_path,
+            "size":              self._get_size(),
+            "magic":             magic,
+            "file_type":         self._get_file_type(),
+            "entropy":           self._get_file_entropy(),
+            "is_pe":             self._is_pe(),
+            "pe_validation":     self._validate_pe_structure(),
+            "installer_type":    self._detect_installer_type(),
+            "bundler_type":      self._detect_bundler_type(),
+            "embedded_pe":       self._detect_embedded_pe(),
         }
+
+    def _detect_installer_type(self) -> Optional[str]:
+        """
+        Detect common installer frameworks from embedded strings.
+
+        NSIS, InnoSetup, MSI etc. have recognizable strings near the
+        start of the file. Identifying the installer type helps calibrate
+        false-positive risk: NSIS installers legitimately contain overlays
+        and high section entropy.
+
+        Returns the installer name or None if not identified.
+        """
+        try:
+            with open(self.file_path, "rb") as fh:
+                sample = fh.read(65536)   # 64KB is enough for most installer headers
+            for sig, name in _INSTALLER_SIGNATURES.items():
+                if sig in sample:
+                    return name
+        except OSError:
+            pass
+        return None
+
+    def _detect_bundler_type(self) -> Optional[str]:
+        """
+        Detect PyInstaller-bundled executables via the bootloader's archive
+        cookie (`MEI\\x0c\\x0b\\x0a\\x0b\\x0e`), which PyInstaller appends
+        near the end of the file to locate the embedded CArchive.
+
+        Kept deliberately separate from `_detect_installer_type()` — see
+        the `_PYINSTALLER_COOKIE` comment above for why this must not be
+        treated as installer-grade trust evidence.
+
+        Only scans the final 1MB (the cookie is always near the end) to
+        keep this cheap on large bundles.
+        """
+        try:
+            size = os.path.getsize(self.file_path)
+            with open(self.file_path, "rb") as fh:
+                fh.seek(max(0, size - 1_048_576))
+                tail = fh.read()
+            if _PYINSTALLER_COOKIE in tail:
+                return "PyInstaller"
+        except OSError:
+            pass
+        return None
+
+    def _detect_embedded_pe(self) -> Dict[str, Any]:
+        """
+        Scan a non-PE file for embedded MZ/PE headers.
+
+        Malware droppers and polyglot files embed executable code inside
+        documents, archives, or scripts. This check scans the first 2MB
+        of non-PE files for MZ headers that are followed by a valid
+        PE signature at the e_lfanew offset.
+
+        This is NOT run on PE files (they legitimately start with MZ).
+        Scanning PE files for embedded PE would produce noise from the
+        loader stub itself.
+
+        Returns
+        -------
+        dict with:
+            found      : bool — True if one or more embedded PEs detected
+            count      : int  — number of candidate offsets found
+            offsets    : list of int — file offsets of MZ headers found
+        """
+        result = {"found": False, "count": 0, "offsets": []}
+
+        # Only scan non-PE files — PE files start with MZ themselves
+        if self._is_pe():
+            return result
+
+        try:
+            with open(self.file_path, "rb") as fh:
+                data = fh.read(2_097_152)   # scan first 2 MB
+        except OSError:
+            return result
+
+        offsets: List[int] = []
+        pos = 0
+        while True:
+            idx = data.find(b"MZ", pos)
+            if idx == -1:
+                break
+            # Validate as PE: read e_lfanew and check for PE signature
+            if idx + 0x40 <= len(data):
+                e_lfanew = int.from_bytes(data[idx + 0x3C: idx + 0x40], "little")
+                pe_offset = idx + e_lfanew
+                if (0 < e_lfanew < 0x1000
+                        and pe_offset + 4 <= len(data)
+                        and data[pe_offset: pe_offset + 4] == b"PE\x00\x00"):
+                    offsets.append(idx)
+            pos = idx + 2
+
+        if offsets:
+            result.update({"found": True, "count": len(offsets), "offsets": offsets[:10]})
+            logger.info(
+                "Embedded PE detected in non-PE file %s — %d candidate(s) at offsets %s",
+                self.file_path, len(offsets), offsets[:5],
+            )
+
+        return result
 
     def analyze_domains(self, domains: List[str]) -> List[Dict[str, Any]]:
         """

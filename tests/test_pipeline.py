@@ -115,7 +115,8 @@ class TestPipelineExecution:
 
 class TestAPI:
     @pytest.fixture(scope="class")
-    def client(self):
+    @classmethod
+    def client(cls):
         import logging
         logging.disable(logging.CRITICAL)
         from api_server import app

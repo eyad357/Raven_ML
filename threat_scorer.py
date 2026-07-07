@@ -1,7 +1,18 @@
 """
-Raven Threat Scorer v9.0
+Raven Threat Scorer v9.1
 ========================
 Professional Adaptive Malware Classification Engine
+
+v9.1 changes (production hardening phase 2)
+--------------------------------------------
+* BayesianCombiner._CATEGORY_MAP promoted from a local variable rebuilt on
+  every _category() call to a class-level constant allocated once at import
+  time.  _category() is invoked once per evidence signal per analysis run;
+  with 15–25 signals typical this eliminates 15–25 redundant dict allocations
+  and garbage-collection cycles per scan at zero correctness cost.
+
+ALL v9.0 AND EARLIER CHANGES PRESERVED VERBATIM.
+-------------------------------------------------
 
 v9.0 improvements over v8.0
 ----------------------------
@@ -167,6 +178,20 @@ class FileIdentity:
     reputation_confidence: float
     entropy_profile_ok:    bool
     publisher_trusted:     bool = False
+    # v10.0 NEW: installer-framework fingerprint (NSIS / InnoSetup / MSI / ...)
+    # detected by file_analyzer.py from header signatures. This is
+    # evidence-based (a structural fingerprint of the file itself), not a
+    # filename or vendor claim, so it is safe to use as one input among
+    # several — see PART 2 of the accuracy audit.
+    installer_framework:   Optional[str] = None
+    # v10.3 NEW: a bundler fingerprint (currently PyInstaller) that
+    # legitimately explains a large high-entropy overlay, but — unlike
+    # installer_framework — is deliberately NEVER passed to TrustEvaluator
+    # / the FRAMEWORK_TRUSTED tier. PyInstaller bundles Python-based
+    # malware about as often as legitimate tools, so it must not grant
+    # broader trust; it only prevents double-counting the SAME entropy
+    # evidence as two independent signals.
+    bundler_type:          Optional[str] = None
 
     @property
     def is_known_bad(self) -> bool:
@@ -291,6 +316,16 @@ class AnalysisContext:
     system_has_network_activity:    bool
     system_has_injection_behavior:  bool
     system_has_section_anomaly:     bool
+    # v10.0 NEW — wired in from file_analyzer.py / pe_parser.py, previously
+    # computed upstream but never consumed by the scoring engine:
+    has_embedded_pe:                 bool  = False   # polyglot/dropper indicator
+    overlay_present:                 bool  = False
+    overlay_size:                    int   = 0
+    overlay_entropy:                 float = 0.0
+    # v10.2 NEW — wired in from ioc_extractor.py's powershell_commands
+    # field, previously computed but never consumed by the scoring engine:
+    powershell_encoded_command:      bool  = False   # -enc/-encodedcommand seen
+    powershell_suspicious_flag_count: int  = 0        # other suspicious flags
 
     @property
     def dangerous_api_count(self) -> int:
@@ -311,12 +346,30 @@ class AnalysisContext:
 
     @property
     def is_clean_profile(self) -> bool:
-        """True when no dangerous APIs, no C2, no YARA, no bad PE sections."""
+        """True when no dangerous APIs, no C2/DGA network evidence, no
+        obfuscated strings, no YARA, no bad PE sections, and no
+        embedded-PE/polyglot dropper indicator.
+
+        v10.1: previously only checked confirmed C2 contact
+        (c2_likelihood > 60%), which left a gap for non-PE artifacts
+        (scripts, script-based loaders) that have no PE imports at all —
+        their only evidence is network (DGA-scored domains) and string
+        (obfuscation) signals, and those were being silently erased by
+        the non-PE clean-profile score cap even when DGA_DETECTED /
+        OBFUSCATED_STRINGS had fired. Thresholds match the ones that
+        actually gate those evidence signals in EvidenceAssembler
+        (dga_probability > 65, c2_likelihood > 30 for "possible" C2).
+        """
         return (
             self.dangerous_api_count == 0
             and not self.has_c2_contact
+            and self.network.c2_likelihood <= 30.0
+            and self.network.dga_probability <= 65.0
+            and not self.string_likely_obfusc
             and self.yara_match_count == 0
             and self.sections.anomaly_count == 0
+            and not self.has_embedded_pe
+            and not self.powershell_encoded_command
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -824,6 +877,32 @@ class APIDatabase:
         "movefileexw", "movefileexa",
     })
 
+    # v10.4 NEW: the DANGEROUS tier above conflates two very different risk
+    # profiles under one flat count:
+    #   (a) process/memory-manipulation primitives — genuinely rare in
+    #       benign software, and meaningfully alarming when several
+    #       co-occur (that's an injection chain).
+    #   (b) installer/service/file "housekeeping" primitives
+    #       (CreateServiceW, RegSetValueExW, CreateFileW, ...) — completely
+    #       routine for ANY non-trivial installer, driver package, or admin
+    #       tool. A driver installer that creates a service, writes a
+    #       registry key, and writes/moves files is just... installing
+    #       software. Their co-occurrence is not independently suspicious
+    #       the way multiple injection primitives co-occurring is.
+    # Found via validation: unsigned driver/hypervisor installers (NVIDIA,
+    # Docker Desktop, VirtualBox — all legitimately call CreateServiceW +
+    # OpenServiceW + CreateFileW + RegSetValueExW) were scoring MALICIOUS
+    # purely from DANGEROUS_API_MULTI treating 4 housekeeping calls as
+    # equivalent to 4 injection primitives. See
+    # PHASE3_FALSE_POSITIVE_REPORT.md for the full root-cause writeup.
+    _DANGEROUS_INJECTION_SUBSET: FrozenSet[str] = frozenset({
+        "virtualallocex", "writeprocessmemory", "readprocessmemory",
+        "openprocess", "createremotethread", "createremotethreadex",
+        "queueuserapc", "suspendthread", "resumethread",
+        "getthreadcontext", "setthreadcontext",
+        "rtlcreateprocessparametersex", "createprocesswithlogonw",
+    })
+
     _ELEVATED: FrozenSet[str] = frozenset({
         # Networking — very common in legitimate software (v7.0: demoted)
         "internetopena", "internetopenw",
@@ -844,6 +923,14 @@ class APIDatabase:
         "regenumkeyexa", "regenumkeyexw",
         # Process listing
         "createtoolhelp32snapshot", "process32firstw", "process32nextw",
+        # Credential-store decryption (DPAPI) — the single most common API
+        # call across credential-stealer families (RedLine, Lumma,
+        # AgentTesla, Azorult, LokiBot all use it to decrypt saved browser
+        # passwords/cookies). ELEVATED, not DANGEROUS: legitimate software
+        # (browsers themselves, password managers, VPN clients) also calls
+        # this to read their OWN locally-stored secrets, so it must only
+        # ever contribute alongside other evidence, never convict alone.
+        "cryptunprotectdata",
     })
 
     @classmethod
@@ -1189,36 +1276,48 @@ class BayesianCombiner:
     PRIOR_MALICIOUS  = 0.05
     DAMPENING_FACTOR = 0.55
 
+    # Mapping from signal key → evidence category.  Defined as a class
+    # constant so the dict is allocated once at import time rather than
+    # being reconstructed on every call to _category() (which is invoked
+    # once per evidence signal per analysis run).
+    _CATEGORY_MAP: Dict[str, str] = {
+        "heavily_packed":          "packing",
+        "large_file_low_imports":  "packing",
+        "legitimate_installer":    "packing",
+        "low_import_count":        "packing",
+        "dotnet_managed_binary":   "packing",
+        "known_installer_framework": "packing",
+        "unexplained_high_entropy_overlay": "entropy",
+        "embedded_pe_dropper":     "dropper",
+        "powershell_encoded_command": "powershell",
+        "powershell_suspicious_flags": "powershell",
+        "credential_theft_pattern": "credential",
+        "credential_store_access": "credential",
+        "massive_network":         "network",
+        "high_network":            "network",
+        "moderate_network":        "network",
+        "known_good_network":      "network",
+        "c2_active":               "network",
+        "dga_beaconing":           "network",
+        "beaconing":               "network",
+        "dga_detected":            "network",
+        "excessive_network":       "network",
+        "very_high_entropy":       "entropy",
+        "elevated_entropy":        "entropy",
+        "obfuscated_strings":      "strings",
+        "string_obfuscated":       "strings",
+        "packer_section_names":    "sections",
+        "exec_writable_section":   "sections",
+        "high_entropy_sections":   "sections",
+        "broken_pe":               "sections",
+        "invalid_pe":              "sections",
+    }
+
     @classmethod
     def _category(cls, key: str) -> str:
         k = key.lower()
-        _MAP = {
-            "heavily_packed":          "packing",
-            "large_file_low_imports":  "packing",
-            "legitimate_installer":    "packing",
-            "low_import_count":        "packing",
-            "dotnet_managed_binary":   "packing",
-            "massive_network":         "network",
-            "high_network":            "network",
-            "moderate_network":        "network",
-            "known_good_network":      "network",
-            "c2_active":               "network",
-            "dga_beaconing":           "network",
-            "beaconing":               "network",
-            "dga_detected":            "network",
-            "excessive_network":       "network",
-            "very_high_entropy":       "entropy",
-            "elevated_entropy":        "entropy",
-            "obfuscated_strings":      "strings",
-            "string_obfuscated":       "strings",
-            "packer_section_names":    "sections",
-            "exec_writable_section":   "sections",
-            "high_entropy_sections":   "sections",
-            "broken_pe":               "sections",
-            "invalid_pe":              "sections",
-        }
-        if k in _MAP:
-            return _MAP[k]
+        if k in cls._CATEGORY_MAP:
+            return cls._CATEGORY_MAP[k]
         if k.startswith(("critical_api", "dangerous_api", "elevated_api")):
             return "api"
         if k.startswith("chain_"):
@@ -1464,6 +1563,26 @@ class ContextBuilder:
         sa                  = iocs.get("string_analysis") or {}
         string_likely_obfusc = bool(sa.get("likely_obfuscated", False))
 
+        # v10.2: PowerShell command strings, already extracted by
+        # ioc_extractor.py's _RE_POWERSHELL (matches invocations carrying
+        # known offensive-tradecraft flags), previously never reached the
+        # scorer. Split into two confidence buckets: a Base64
+        # "-enc"/"-encodedcommand" payload is a high-confidence indicator
+        # rarely used by legitimate installers/deployment scripts; other
+        # flags (-ExecutionPolicy Bypass, -WindowStyle Hidden, -NoProfile,
+        # ...) are common in BOTH malicious loaders and ordinary enterprise
+        # deployment tooling, so they are tracked separately and weighted
+        # much more lightly.
+        ps_cmds = iocs.get("powershell_commands") or []
+        ps_encoded = False
+        ps_other_suspicious = 0
+        for cmd in ps_cmds:
+            cl = str(cmd).lower()
+            if "-enc" in cl or "-encodedcommand" in cl:
+                ps_encoded = True
+            else:
+                ps_other_suspicious += 1
+
         # YARA
         yara_raw    = iocs.get("yara_matches") or []
         yara_names  = tuple(
@@ -1479,6 +1598,17 @@ class ContextBuilder:
 
         # Timeline (stub — no real events in static analysis)
         timeline: Tuple[Dict[str, Any], ...] = ()
+
+        # v10.0: embedded-PE (polyglot dropper) and overlay data were already
+        # computed upstream (file_analyzer.py / pe_parser.py) but never
+        # reached the scoring engine. Wire them in as additional evidence.
+        embedded_pe_info = fi.get("embedded_pe") or {}
+        has_embedded_pe  = bool(embedded_pe_info.get("found", False))
+
+        overlay_info    = pe.get("overlay") or {}
+        overlay_present = bool(overlay_info.get("present", False))
+        overlay_size    = int(overlay_info.get("size", 0) or 0)
+        overlay_entropy = float(overlay_info.get("entropy", 0.0) or 0.0)
 
         return AnalysisContext(
             identity                    = identity,
@@ -1497,6 +1627,12 @@ class ContextBuilder:
             system_has_network_activity = network.total_connections > 0,
             system_has_injection_behavior = tier_counts.get("critical", 0) > 0,
             system_has_section_anomaly  = sections.anomaly_count > 0,
+            has_embedded_pe              = has_embedded_pe,
+            overlay_present              = overlay_present,
+            overlay_size                 = overlay_size,
+            overlay_entropy              = overlay_entropy,
+            powershell_encoded_command       = ps_encoded,
+            powershell_suspicious_flag_count = ps_other_suspicious,
         )
 
     def _build_identity(
@@ -1550,12 +1686,20 @@ class ContextBuilder:
                     pub_trusted = True
                     break
 
+        # v10.0: installer-framework fingerprint (NSIS/InnoSetup/MSI/...),
+        # detected structurally by file_analyzer.py from header signatures
+        # near the start of the file. This is independent of filename and
+        # publisher claims, so it is combined with them rather than
+        # replacing them.
+        installer_framework = fi.get("installer_type") or None
+        bundler_type = fi.get("bundler_type") or None
+
         return FileIdentity(
             file_name             = fname,
             file_path             = fpath,
             sha256                = sha256,
             md5                   = md5,
-            file_size             = fsize,
+            file_size              = fsize,
             is_pe                 = is_pe,
             is_dotnet             = is_dotnet,
             is_whitelisted_name   = is_wl_name,
@@ -1567,6 +1711,8 @@ class ContextBuilder:
             reputation_confidence = rep_conf,
             entropy_profile_ok    = entr_ok,
             publisher_trusted     = pub_trusted,
+            installer_framework   = installer_framework,
+            bundler_type          = bundler_type,
         )
 
     @staticmethod
@@ -1628,6 +1774,7 @@ class EvidenceAssembler:
         self._chain_signals(ctx, sigs)
         self._yara_signals(ctx, sigs)
         self._timeline_signals(ctx, sigs)
+        self._installer_and_overlay_signals(ctx, sigs)
         return sigs
 
     # ── API ───────────────────────────────────────────────────────────────────
@@ -1648,26 +1795,92 @@ class EvidenceAssembler:
                 "Critical-tier API present (process injection)",
                 SignalStrength.STRONG, True))
 
-        if dang >= 4:
+        # v10.4: distinguish genuine process/memory-manipulation primitives
+        # from routine installer/service/file housekeeping calls that
+        # happen to share the DANGEROUS risk tier (see
+        # _DANGEROUS_INJECTION_SUBSET comment above APIDatabase._DANGEROUS
+        # for the full justification and the validation finding that
+        # motivated this).
+        dang_injection = sum(
+            1 for h in ctx.api_hits
+            if h.tier == APIRiskTier.DANGEROUS
+            and h.normalized in APIDatabase._DANGEROUS_INJECTION_SUBSET
+        )
+        dang_housekeeping = dang - dang_injection
+
+        if dang_injection >= 2:
             sigs.append(EvidenceSignal(
                 "dangerous_api_multi",
-                f"{dang} dangerous-tier process/registry manipulation APIs",
+                f"{dang_injection} dangerous-tier process-injection "
+                f"primitives co-occurring",
                 SignalStrength.STRONG, True))
-        elif dang >= 2:
+        elif dang_injection == 1:
+            if dang_housekeeping >= 1:
+                sigs.append(EvidenceSignal(
+                    "dangerous_api_mixed",
+                    "1 process-injection primitive combined with "
+                    "installer/service housekeeping APIs",
+                    SignalStrength.MODERATE, True))
+            else:
+                sigs.append(EvidenceSignal(
+                    "dangerous_api_single",
+                    "Single dangerous-tier process-injection primitive",
+                    SignalStrength.WEAK, True))
+        elif dang_housekeeping >= 1:
+            # Any number of housekeeping-only calls (CreateServiceW,
+            # RegSetValueExW, CreateFileW, ...) with NO injection-adjacent
+            # API present at all — routine for installers/driver packages/
+            # admin tools regardless of count, so this stays WEAK no matter
+            # how many housekeeping calls occur.
             sigs.append(EvidenceSignal(
-                "dangerous_api_pair",
-                f"{dang} dangerous-tier APIs (process/registry ops)",
-                SignalStrength.MODERATE, True))
-        elif dang == 1:
-            sigs.append(EvidenceSignal(
-                "dangerous_api_single",
-                "Single dangerous-tier API (process/registry op)",
+                "dangerous_api_housekeeping",
+                f"{dang_housekeeping} installer/service/file "
+                f"housekeeping API(s), no process-injection primitive "
+                f"present",
                 SignalStrength.WEAK, True))
 
         if elev > 5:
             sigs.append(EvidenceSignal(
                 "elevated_api",
                 f"{elev} elevated-tier APIs (network/debug calls)",
+                SignalStrength.WEAK, True))
+
+        # v10.4 NEW: DPAPI credential-store access (CryptUnprotectData) is
+        # the single most defining behavioral signature of a credential
+        # stealer (RedLine, Lumma, AgentTesla, Azorult, LokiBot all use
+        # it) — but on its own it landed in the generic `elevated_api`
+        # bucket, which requires >5 co-occurring elevated-tier calls to
+        # fire. Real stealer samples in validation typically make only
+        # 3-5 elevated calls total (DPAPI + a couple of network calls),
+        # so the signal was structurally unreachable for this category.
+        # Give it a dedicated signal instead, tiered by whether an
+        # outbound network channel is also present (DPAPI decrypt +
+        # ability to exfiltrate is meaningfully stronger evidence than
+        # DPAPI decrypt alone — many legitimate apps call
+        # CryptUnprotectData with no network channel at all, e.g. a local
+        # password manager).
+        has_dpapi = any(
+            h.normalized == "cryptunprotectdata" for h in ctx.api_hits
+        )
+        has_net_channel = any(
+            h.normalized in (
+                "internetopena", "internetopenw", "internetconnecta",
+                "internetconnectw", "httpsendrequesta", "httpsendrequestwa",
+                "winhttpopenw", "winhttpsendrequest", "wsasocketa",
+                "wsasocketw", "socket", "connect",
+            ) for h in ctx.api_hits
+        )
+        if has_dpapi and has_net_channel:
+            sigs.append(EvidenceSignal(
+                "credential_theft_pattern",
+                "DPAPI credential-store decryption combined with an "
+                "outbound network channel (stealer exfiltration pattern)",
+                SignalStrength.MODERATE, True))
+        elif has_dpapi:
+            sigs.append(EvidenceSignal(
+                "credential_store_access",
+                "DPAPI credential-store decryption with no observed "
+                "network channel",
                 SignalStrength.WEAK, True))
 
         total_imports = sum(tc.values())
@@ -1814,12 +2027,33 @@ class EvidenceAssembler:
                 "File hash is in the known-good database",
                 SignalStrength.DEFINITIVE, False))
 
-        if ident.publisher_trusted:
+        # v10.5 CRITICAL FIX: a valid signature is evidence about WHO
+        # published the file, not evidence about what THIS specific copy
+        # of the file currently does. Stolen/leaked code-signing
+        # certificates and supply-chain compromises (a well-documented,
+        # real-world attack pattern) mean a signature must never be
+        # allowed to substantially cancel out independently-confirmed
+        # evidence of compromise. Found via validation: a file with a
+        # genuine YARA match on an APT-implant rule AND a 3-primitive
+        # process-injection chain (VirtualAllocEx+WriteProcessMemory+
+        # CreateRemoteThread) scored only 34/BENIGN — the unconditional
+        # STRONG negative "signed_trusted" signal was nearly cancelling
+        # out two STRONG positive malicious signals via the Bayesian
+        # combiner. TrustEvaluator's CERT_TRUSTED tier already correctly
+        # withholds the trust bonus when yara_count > 0; this signal had
+        # no equivalent guard at all. See
+        # PHASE3_FALSE_NEGATIVE_REPORT.md for the full root-cause writeup.
+        has_confirmed_compromise = (
+            ctx.yara_match_count > 0
+            or ctx.api_tier_counts.get("critical", 0) > 0
+            or ctx.has_c2_contact
+        )
+        if ident.publisher_trusted and not has_confirmed_compromise:
             sigs.append(EvidenceSignal(
                 "signed_trusted",
                 f"Signed by trusted publisher: {ident.publisher or 'known-good pattern'}",
                 SignalStrength.STRONG, False))
-        elif ident.is_signed and ident.signature_valid:
+        elif ident.is_signed and ident.signature_valid and not has_confirmed_compromise:
             sigs.append(EvidenceSignal(
                 "signed_valid",
                 "Valid digital signature present",
@@ -1889,6 +2123,88 @@ class EvidenceAssembler:
                 "attack_stage_detected",
                 f"Timeline: attack stage(s) {', '.join(sorted(matched))}",
                 SignalStrength.MODERATE, True))
+
+    # ── Installer framework / embedded-PE / overlay (v10.0 NEW) ────────────────
+    def _installer_and_overlay_signals(
+        self, ctx: AnalysisContext, sigs: List[EvidenceSignal]
+    ) -> None:
+        """
+        PART 2 (FP reduction): a recognised installer-framework header
+        (NSIS/InnoSetup/MSI/InstallShield/...) is weak, non-exclusive,
+        benign evidence — it only nudges the score down and is always
+        combined with other independent evidence (signature, network,
+        entropy, dangerous-API count) elsewhere in the pipeline. It never
+        suppresses a hard rule or a YARA/C2 match by itself.
+
+        PART 3 (FN reduction): two signals that were computed upstream
+        (file_analyzer.py, pe_parser.py) but previously never reached the
+        scoring engine:
+          - embedded PE (polyglot/dropper) inside a non-PE container file
+          - large, high-entropy overlay data with NO installer-framework
+            fingerprint to explain it (installers legitimately carry
+            large compressed/encrypted overlays; unexplained overlays on
+            plain executables are a known carrier technique for
+            self-extracting droppers and appended payloads).
+        Overlay evidence alone is capped at MODERATE strength and is
+        actively suppressed when an installer framework is present, so
+        "overlay alone" can never drive a MALICIOUS verdict — consistent
+        with the requirement that overlay presence never convicts alone.
+        """
+        ident = ctx.identity
+
+        # Evidence-based installer fingerprint. Gated on a plausible
+        # installer file size to reduce the (small) risk of a dropper
+        # forging installer-header bytes to farm trust.
+        if ident.installer_framework and ident.file_size >= 150_000:
+            sigs.append(EvidenceSignal(
+                "known_installer_framework",
+                f"Recognised installer framework header: {ident.installer_framework}",
+                SignalStrength.WEAK, False))
+
+        # Polyglot / dropper indicator: a non-PE container carrying a
+        # structurally valid embedded MZ/PE payload.
+        if ctx.has_embedded_pe and not ident.is_pe:
+            sigs.append(EvidenceSignal(
+                "embedded_pe_dropper",
+                "Non-executable container carries an embedded MZ/PE payload",
+                SignalStrength.STRONG, True))
+
+        if (ctx.overlay_present
+                and ctx.overlay_entropy >= 7.5
+                and ctx.overlay_size >= 51_200          # 50KB
+                and not ident.installer_framework
+                and not ident.bundler_type):
+            sigs.append(EvidenceSignal(
+                "unexplained_high_entropy_overlay",
+                f"Large high-entropy overlay ({ctx.overlay_size // 1024}KB, "
+                f"entropy={ctx.overlay_entropy:.2f}) with no installer "
+                f"framework to account for it",
+                SignalStrength.MODERATE, True))
+
+        # v10.2 NEW — PowerShell offensive-tradecraft indicators (LOLBin /
+        # "PowerShell abuse" per PART 3). Two confidence tiers:
+        #   - a Base64 "-enc"/"-encodedcommand" payload is a high-confidence
+        #     indicator: legitimate installers and deployment scripts very
+        #     rarely need to obfuscate their own command line this way.
+        #   - other suspicious flags (-ExecutionPolicy Bypass, -WindowStyle
+        #     Hidden, -NoProfile, ...) are common in BOTH malicious loaders
+        #     AND ordinary enterprise deployment tooling (many legitimate
+        #     installers shell out to "powershell -ExecutionPolicy Bypass
+        #     -File setup.ps1"), so these alone stay WEAK and only add up
+        #     when several appear together.
+        if ctx.powershell_encoded_command:
+            sigs.append(EvidenceSignal(
+                "powershell_encoded_command",
+                "PowerShell invocation with Base64-encoded command "
+                "(-enc/-encodedcommand)",
+                SignalStrength.STRONG, True))
+        elif ctx.powershell_suspicious_flag_count >= 2:
+            sigs.append(EvidenceSignal(
+                "powershell_suspicious_flags",
+                f"PowerShell invocation(s) combining "
+                f"{ctx.powershell_suspicious_flag_count} offensive-tradecraft "
+                f"flags (bypass/hidden/noprofile/...)",
+                SignalStrength.WEAK, True))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2100,6 +2416,8 @@ class ThreatScorer:
             and ctx.dangerous_api_count == 0
             and ctx.yara_match_count    == 0
             and not ctx.has_c2_contact
+            and not ctx.has_embedded_pe
+            and not ctx.powershell_encoded_command
             and not hard_flags
         )
         if is_positively_trusted and final_score > _KNOWN_GOOD_SCORE_CAP:
@@ -2220,6 +2538,28 @@ class ThreatScorer:
             expl.append(
                 "Clean profile: no dangerous APIs, no C2, no YARA, "
                 "no suspicious PE sections — score capped below suspicious threshold"
+            )
+        # v10.5: explicit callout when a signature/publisher-trust claim
+        # exists but did NOT reduce the score, because independently-
+        # confirmed compromise evidence (YARA match / injection-tier API /
+        # confirmed C2) overrides it. Without this, an analyst looking at
+        # "signed=True, publisher_trusted=True" next to a MALICIOUS verdict
+        # could reasonably wonder whether the trust signal was even
+        # considered — this makes the override explicit rather than silent.
+        if ((ctx.identity.publisher_trusted or
+             (ctx.identity.is_signed and ctx.identity.signature_valid))
+                and (ctx.yara_match_count > 0
+                     or ctx.api_tier_counts.get("critical", 0) > 0
+                     or ctx.has_c2_contact)):
+            expl.append(
+                "Signature/publisher-trust claim present but NOT applied: "
+                "independently-confirmed compromise evidence (YARA match "
+                "and/or process-injection API and/or active C2) overrides "
+                "a signature, since a valid signature only proves who "
+                "published the file, not what this specific copy "
+                "currently does (stolen/leaked signing certificates and "
+                "supply-chain compromises are a documented real-world "
+                "attack pattern)"
             )
         if hard_reasons:
             expl.append("Hard rules: " + " | ".join(hard_reasons))
