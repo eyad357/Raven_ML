@@ -44,6 +44,7 @@ import sys
 from typing import Dict, List
 
 from data_cleaning import DataCleaner
+from feature_engineering import attach_features
 from file_analyzer import FileAnalyzer
 from hash_calculator import HashCalculator
 from ioc_extractor import IOCExtractor
@@ -243,7 +244,18 @@ class MalwareAnalysisPipeline:
                 "tactic_summary": {}, "top_tactics": [],
             }
 
-        # ── Stage 11: Persist report ──────────────────────────────────────────
+        # ── Stage 11: Feature engineering (Phase 4) ───────────────────────────
+        # Purely additive: appends result["features"] using data already
+        # computed by earlier stages (pe_analysis, file_info). Never
+        # re-parses the file and never touches any existing report field.
+        self._stage(
+            "feature_engineering",
+            lambda: attach_features(
+                result, raw_pe_analysis=pe_analysis, raw_file_info=file_info,
+            ),
+        )
+
+        # ── Stage 12: Persist report ──────────────────────────────────────────
         self._stage("save_report", lambda: self._save_result(result))
 
         logger.info(
